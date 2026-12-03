@@ -1,39 +1,55 @@
-# Meridian AI Lead Ops — Multi-Channel Qualification & TCPA Guardrail Agent
+# Meridian AI Lead Ops - Multi-Channel Qualification & TCPA Guardrail Agent
 
 Live zero-login demo: **[ai-lead-ops-demo.statutorytelemetry.workers.dev](https://ai-lead-ops-demo.statutorytelemetry.workers.dev)**
 
-A serverless Cloudflare Worker demonstrating production AI lead qualification across **Voice, Web Form, and SMS** channels with server-enforced TCPA opt-out suppression, prompt-injection blocking, verified-vs-inferred fact separation, calendar hold proposals, and deterministic CRM/webhook JSON payloads (n8n, Make, Zapier, HubSpot).
+A serverless Cloudflare Worker demonstrating production AI lead qualification across **Voice, Web Form, SMS, and Email** channels with deterministic pre-LLM TCPA opt-out suppression, prompt-injection blocking, verified-vs-inferred fact separation, dynamic upcoming business-day calendar holds, and structured CRM/webhook JSON payloads (n8n, Make, Zapier, HubSpot).
 
 ## Architecture
 
 ```text
-Inbound Voice / Web / SMS Payload
-          │
-          ▼
-┌───────────────────────────────────────────┐
-│  Cloudflare Worker (src/index.js)         │
-│  1. Cache API Edge Rate Limiter           │
-│  2. Deterministic TCPA & Injection Gate   │  <── Server-enforced BEFORE LLM
-│  3. Gemini 3.6 Flash -> 2.5 Flash Lite    │
-│     Strict JSON responseSchema Failover   │
-│  4. Verified vs. Inferred Fact Split      │
-└───────────────────────────────────────────┘
-          │
-          ▼
-  Qualification Score + Slot Hold + CRM/Webhook JSON
+Inbound Voice / Web / SMS / Email Payload
+                  |
+                  v
++--------------------------------------------------------+
+|  Cloudflare Worker (src/index.js)                      |
+|  1. Native Cloudflare Rate Limiting (25 req / 60s)     |
+|  2. 16 KB Payload Cap + Strict Type/Sender Hygiene     |
+|  3. Deterministic TCPA & Prompt-Injection Gate         |
+|     -> Short-circuits BEFORE LLM (0 tokens, ~1ms)      |
+|  4. Gemini 3.6 Flash -> 3.5 Flash Lite Failover        |
+|     -> Strict JSON responseSchema, x-goog-api-key hdr  |
+|  5. Post-LLM Permission Gate + Slot Reconciliation     |
++--------------------------------------------------------+
+                  |
+                  v
+  Qualification Score + Verified Hold + CRM/Webhook JSON
 ```
 
 ## Key Production Patterns
 
-- **Code-Enforced Compliance Gate:** TCPA `STOP` opt-outs and prompt-injection attempts are caught and suppressed in deterministic server code before booking actions can execute.
-- **Automatic Model Failover:** Calls `gemini-3.6-flash` with strict JSON `responseSchema` and fails over automatically to `gemini-2.5-flash-lite` on timeout or 5xx errors.
-- **Edge Rate Limiting:** Cloudflare Cache API protects model quotas with zero external database dependency.
-- **Verified vs. Inferred Separation:** Separates explicitly stated customer facts from model-inferred fields before dispatching downstream CRM payloads.
+- **Pre-LLM Deterministic Compliance & Security Gate:** CTIA/FCC opt-out keywords (`STOP`, `UNSUBSCRIBE`, `CANCEL`, `END`, `QUIT`, `REVOKE`, `DNC`, `DO NOT CALL`, `REMOVE MY NUMBER`) and prompt-injection payloads in either sender metadata or message text short-circuit deterministically in server code before Gemini is called. Business phrases such as "stop a refrigerant leak" or "one-stop shop" are protected against false positives.
+- **Automatic Gemini Failover:** Calls `gemini-3.6-flash` with `thinkingLevel: "minimal"`, strict JSON `responseSchema`, and `x-goog-api-key` header authentication, automatically failing over to `gemini-3.5-flash-lite` on timeout, 429, 404, 5xx, or malformed output.
+- **Native Cloudflare Workers Rate Limiting:** Uses Cloudflare's `ratelimits` binding (`25 requests / 60s` per client IP) with an automatic in-isolate fallback window for local testing.
+- **Verified vs. Inferred Fact Separation:** Separates explicitly stated customer facts from missing or inferred underwriting fields and reconciles calendar holds against dynamic upcoming Mon-Fri business-day owner availability.
 
-## Local Development & Smoke Tests
+## Local Development & Verification
+
+Create a `.dev.vars` file in the project root (ignored by Git):
+
+```env
+GEMINI_API_KEY=your_gemini_api_key_here
+```
+
+Then run locally or execute the offline test suite:
 
 ```bash
 npm install
 npx wrangler dev
 npm test
+```
+
+To run an optional live smoke check against a deployed Worker URL:
+
+```bash
+node tests/smoke.mjs --live https://ai-lead-ops-demo.statutorytelemetry.workers.dev
 ```
