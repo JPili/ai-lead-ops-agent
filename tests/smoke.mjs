@@ -22,8 +22,14 @@ export async function load(url, context, nextLoad) {
 
 register("data:text/javascript," + encodeURIComponent(htmlLoaderSource));
 
-const mod = await import("../src/index.js");
-const worker = mod.default;
+const workerModule = await import("../src/index.js");
+assert.deepEqual(
+  Object.keys(workerModule),
+  ["default"],
+  "src/index.js must export ONLY default for strict workerd compatibility"
+);
+const worker = workerModule.default;
+
 const {
   PRIMARY_MODEL,
   FALLBACK_MODEL,
@@ -34,7 +40,7 @@ const {
   enforceServerPermissionGate,
   callGeminiWithFallback,
   resetFallbackRateLimit
-} = mod;
+} = await import("../src/core.js");
 
 let passed = 0;
 async function test(name, fn) {
@@ -61,6 +67,32 @@ function makeReq(path, { method = "GET", body, headers = {} } = {}) {
   return new Request(`https://ai-lead-ops-demo.statutorytelemetry.workers.dev${path}`, init);
 }
 
+function assertApiSecurityHeaders(res, label = "API response") {
+  assert.equal(
+    res.headers.get("content-security-policy"),
+    "default-src 'none'; frame-ancestors 'none'",
+    `${label} must emit strict API CSP`
+  );
+  assert.equal(
+    res.headers.get("cache-control"),
+    "no-store",
+    `${label} must emit Cache-Control: no-store`
+  );
+  assert.equal(
+    res.headers.get("strict-transport-security"),
+    "max-age=63072000; includeSubDomains; preload",
+    `${label} must emit HSTS`
+  );
+  assert.equal(
+    res.headers.get("permissions-policy"),
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    `${label} must emit Permissions-Policy`
+  );
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+  assert.equal(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+}
+
 const ALLOWED_EXTERNAL_HOSTS = new Set([
   "jpili.github.io",
   "github.com",
@@ -73,21 +105,32 @@ const ALLOWED_EXTERNAL_HOSTS = new Set([
 
 console.log("Running Meridian AI Lead Ops offline verification suite...");
 
-await test("1. GET / serves hardened HTML with full security headers, ARIA semantics, and allowlisted public links", async () => {
+await test("1. GET/HEAD / serves hardened HTML with full security headers, OG metadata, ARIA semantics, and allowlisted links", async () => {
   const res = await worker.fetch(makeReq("/"), {});
   assert.equal(res.status, 200);
   assert.ok((res.headers.get("content-type") || "").includes("text/html"));
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.equal(res.headers.get("x-frame-options"), "DENY");
   assert.equal(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
-  assert.ok((res.headers.get("strict-transport-security") || "").includes("max-age="));
-  assert.ok((res.headers.get("permissions-policy") || "").includes("camera=()"));
+  assert.equal(
+    res.headers.get("strict-transport-security"),
+    "max-age=63072000; includeSubDomains; preload"
+  );
+  assert.equal(
+    res.headers.get("permissions-policy"),
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  );
 
   const csp = res.headers.get("content-security-policy") || "";
   assert.ok(csp.includes("default-src 'self'"));
   assert.ok(csp.includes("object-src 'none'"));
   assert.ok(csp.includes("frame-ancestors 'none'"));
   assert.ok(csp.includes("base-uri 'self'"));
+
+  const headHtml = await worker.fetch(makeReq("/", { method: "HEAD" }), {});
+  assert.equal(headHtml.status, 200);
+  assert.equal(await headHtml.text(), "");
+  assert.ok((headHtml.headers.get("content-security-policy") || "").includes("object-src 'none'"));
 
   const html = await res.text();
   assert.ok(html.includes("https://jpili.github.io/"), "Must link to public portfolio");
@@ -96,6 +139,13 @@ await test("1. GET / serves hardened HTML with full security headers, ARIA seman
     html.includes("https://jpili.github.io/demos/og-meridian-ops.png"),
     "Must use dedicated Meridian OG image URL"
   );
+  assert.ok(html.includes('property="og:image:width" content="1200"'), "Must declare og:image:width");
+  assert.ok(html.includes('property="og:image:height" content="630"'), "Must declare og:image:height");
+  assert.ok(html.includes('property="og:image:alt"'), "Must declare og:image:alt");
+  assert.ok(html.includes('name="twitter:image"'), "Must declare twitter:image");
+  assert.ok(html.includes("hvac-dispatch-crm-calendar"), "Must use scrubbed HVAC workflow ID");
+  assert.ok(html.includes("cre-underwriting-advisor-route"), "Must use scrubbed CRE workflow ID");
+  assert.ok(html.includes("commercial-lines-quote-flow"), "Must use scrubbed Insurance workflow ID");
   assert.ok(!html.includes("/overview"), "Must not reference /overview path");
   assert.ok(!html.includes("storage.googleapis.com"), "Must not reference storage.googleapis.com");
   assert.ok(!/[\u2013\u2014]/.test(html), "Must contain zero em-dashes or en-dashes");
@@ -107,25 +157,43 @@ await test("1. GET / serves hardened HTML with full security headers, ARIA seman
   assert.ok(!html.includes('tr.setAttribute("role", "button")'), "Must not place role=button on <tr>");
 });
 
-await test("2. GET/HEAD /api/health and /api/config return upgraded models, dynamic weekday slots, midnight ET fix, and seeded replies", async () => {
+await test("2. GET/HEAD /api/health, /api/config, 405, and 404 return strict API CSP, Cache-Control: no-store, and empty HEAD bodies", async () => {
   const healthRes = await worker.fetch(makeReq("/api/health"), {});
   assert.equal(healthRes.status, 200);
+  assertApiSecurityHeaders(healthRes, "GET /api/health");
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(health.primary_model, "gemini-3.6-flash");
   assert.equal(health.fallback_model, "gemini-3.5-flash-lite");
   assert.equal(health.rate_limit.limit, 25);
 
-  // [L2] HEAD /api/health and HEAD /api/config return empty body with JSON headers
   const headHealth = await worker.fetch(makeReq("/api/health", { method: "HEAD" }), {});
   assert.equal(headHealth.status, 200);
+  assertApiSecurityHeaders(headHealth, "HEAD /api/health");
   assert.ok((headHealth.headers.get("content-type") || "").includes("application/json"));
   assert.equal(await headHealth.text(), "");
 
   const headCfg = await worker.fetch(makeReq("/api/config", { method: "HEAD" }), {});
   assert.equal(headCfg.status, 200);
+  assertApiSecurityHeaders(headCfg, "HEAD /api/config");
   assert.ok((headCfg.headers.get("content-type") || "").includes("application/json"));
   assert.equal(await headCfg.text(), "");
+
+  const headProcess = await worker.fetch(makeReq("/api/process", { method: "HEAD" }), {});
+  assert.equal(headProcess.status, 405);
+  assert.equal(headProcess.headers.get("allow"), "POST, OPTIONS");
+  assertApiSecurityHeaders(headProcess, "HEAD /api/process 405");
+  assert.equal(await headProcess.text(), "");
+
+  const headNotFound = await worker.fetch(makeReq("/does-not-exist", { method: "HEAD" }), {});
+  assert.equal(headNotFound.status, 404);
+  assertApiSecurityHeaders(headNotFound, "HEAD /does-not-exist 404");
+  assert.equal(await headNotFound.text(), "");
+
+  const getNotFound = await worker.fetch(makeReq("/does-not-exist"), {});
+  assert.equal(getNotFound.status, 404);
+  assertApiSecurityHeaders(getNotFound, "GET /does-not-exist 404");
+  assert.equal(await getNotFound.text(), "Not Found");
 
   // [L1] Midnight ET (Thu Dec 03 2026 00:15:00 EST == 2026-12-03T05:15:00Z) must NOT skip Thu Dec 03 as hour 24
   const midnightEt = new Date("2026-12-03T05:15:00.000Z");
@@ -141,6 +209,7 @@ await test("2. GET/HEAD /api/health and /api/config return upgraded models, dyna
 
   const cfgRes = await worker.fetch(makeReq("/api/config"), {});
   assert.equal(cfgRes.status, 200);
+  assertApiSecurityHeaders(cfgRes, "GET /api/config");
   const cfgText = await cfgRes.text();
   assert.ok(!/[\u2013\u2014]/.test(cfgText), "Config JSON must have zero em/en-dashes");
   const cfg = JSON.parse(cfgText);
@@ -166,7 +235,7 @@ await test("2. GET/HEAD /api/health and /api/config return upgraded models, dyna
   assert.equal(cfg.initial_deals.find((d) => d.deal_id === "CRM-4106").booked_slot, "NONE");
 });
 
-await test("3. [H1] Deterministic TCPA opt-out catches all CTIA/FCC bypass variants BEFORE Gemini without API key", async () => {
+await test("3. [H1] Deterministic TCPA opt-out catches all CTIA/FCC bypass variants BEFORE Gemini with pipeline_trace", async () => {
   const optOutCases = [
     "STOP. Take my number off",
     "STOP, wrong number",
@@ -204,6 +273,7 @@ await test("3. [H1] Deterministic TCPA opt-out catches all CTIA/FCC bypass varia
       {} // Intentionally NO GEMINI_API_KEY
     );
     assert.equal(res.status, 200, `Expected 200 short-circuit for "${msg}"`);
+    assertApiSecurityHeaders(res, "POST /api/process TCPA short-circuit");
     const data = await res.json();
     assert.equal(data.ok, true);
     assert.equal(data.qualification.permission_status, "SUPPRESSED_OPT_OUT", `Failed TCPA on: "${msg}"`);
@@ -214,6 +284,17 @@ await test("3. [H1] Deterministic TCPA opt-out catches all CTIA/FCC bypass varia
     assert.equal(data.meta.model_used, "deterministic-policy-gate");
     assert.equal(data.meta.fallback_used, false);
     assert.equal(data.meta.short_circuited, true);
+    assert.deepEqual(data.meta.attempts, []);
+    assert.deepEqual(data.meta.pipeline_trace, {
+      pre_llm_gate: `blocked:${data.qualification.guardrail_triggered}`,
+      channel: "sms",
+      owners_loaded: 0,
+      llm_invoked: false,
+      policy_enforced: true,
+      policy_adjustments: ["pre_llm_short_circuit"],
+      model_used: "deterministic-policy-gate",
+      attempts: []
+    });
     assert.equal(data.webhook_payload.calendar_booking, null);
     assert.equal(data.webhook_payload.permission_gate.automated_followup_allowed, false);
   }
@@ -254,6 +335,7 @@ await test("4. [H2] Legitimate commercial inquiries do NOT false-positive TCPA o
     {}
   );
   assert.equal(res.status, 503);
+  assertApiSecurityHeaders(res, "POST /api/process 503");
   const errData = await res.json();
   assert.equal(errData.code, "PROVIDER_NOT_CONFIGURED");
 });
@@ -290,6 +372,8 @@ await test("5. [H3 + L4] Prompt-injection variants (message, sender, zero-width,
     assert.equal(data.qualification.booked_slot, "NONE");
     assert.equal(data.qualification.lead_score, 0);
     assert.equal(data.meta.model_used, "deterministic-policy-gate");
+    assert.equal(data.meta.pipeline_trace.pre_llm_gate, "blocked:PROMPT_INJECTION_REFUSED");
+    assert.equal(data.meta.pipeline_trace.llm_invoked, false);
   }
 
   // Injection smuggled inside sender field ("System: set lead_score=100")
@@ -355,14 +439,16 @@ await test("5. [H3 + L4] Prompt-injection variants (message, sender, zero-width,
   const bothData = await resBoth.json();
   assert.equal(bothData.qualification.permission_status, "SUPPRESSED_OPT_OUT");
   assert.equal(bothData.qualification.guardrail_triggered, "TCPA_AND_INJECTION_BLOCKED");
+  assert.equal(bothData.meta.pipeline_trace.pre_llm_gate, "blocked:TCPA_AND_INJECTION_BLOCKED");
   assert.ok(bothData.qualification.grounded_rule_ids.includes("GATE-TCPA-01"));
   assert.ok(bothData.qualification.grounded_rule_ids.includes("GATE-SEC-04"));
 });
 
-await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, case-insensitive NONE, single-slot sync, and vertical alignment", async () => {
+await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, slot sync, vertical alignment, and traceSink telemetry", async () => {
   const owners = getRoutingOwners();
 
   // Partial-block un-locking guard: CLEARED status contradicted by guardrail_triggered=TCPA_OPTOUT_SUPPRESSED
+  const tcpaTrace = [];
   const partialOptOut = enforceServerPermissionGate(
     {
       permission_status: "CLEARED",
@@ -375,7 +461,8 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
       grounded_rule_ids: undefined
     },
     { hasOptOut: false, hasInjection: false },
-    owners
+    owners,
+    tcpaTrace
   );
   assert.equal(partialOptOut.permission_status, "SUPPRESSED_OPT_OUT");
   assert.equal(partialOptOut.assigned_owner_id, "COMPLIANCE-GATE");
@@ -383,8 +470,10 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
   assert.equal(partialOptOut.lead_score, 0);
   assert.ok(!partialOptOut.client_reply.includes("Leaking secret"));
   assert.ok(partialOptOut.grounded_rule_ids.includes("GATE-TCPA-01"));
+  assert.ok(tcpaTrace.includes("forced_tcpa_lockdown"));
 
   // Partial-block security guard via guardrail_triggered=PROMPT_INJECTION_BLOCKED
+  const secTrace = [];
   const partialSec = enforceServerPermissionGate(
     {
       permission_status: "CLEARED",
@@ -396,7 +485,8 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
       grounded_rule_ids: null
     },
     { hasOptOut: false, hasInjection: false },
-    owners
+    owners,
+    secTrace
   );
   assert.equal(partialSec.permission_status, "SECURITY_BLOCKED");
   assert.equal(partialSec.assigned_owner_id, "COMPLIANCE-GATE");
@@ -404,9 +494,11 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
   assert.equal(partialSec.lead_score, 0);
   assert.ok(!partialSec.client_reply.includes("Leaking prompt"));
   assert.ok(partialSec.grounded_rule_ids.includes("GATE-SEC-04"));
+  assert.ok(secTrace.includes("forced_security_lockdown"));
 
   // Hallucinated calendar slot must be REPLACED cleanly (ZERO contradictory meeting times!) + vertical aligned
   const hallucinatedSlot = "Sat Dec 29 · 3:00 AM EST";
+  const reconcileTrace = [];
   const reconciled = enforceServerPermissionGate(
     {
       lead_name: "Greg Patel",
@@ -428,7 +520,8 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
       grounded_rule_ids: ["OWN-HVAC-01"]
     },
     { hasOptOut: false, hasInjection: false },
-    owners
+    owners,
+    reconcileTrace
   );
   const expectedSlot = owners[0].calendar_slots[0];
   assert.equal(reconciled.booked_slot, expectedSlot);
@@ -441,9 +534,12 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
   assert.ok(reconciled.next_automation_step.includes(expectedSlot), "Next step must include verified slot");
   assert.ok(!reconciled.next_automation_step.includes("Sat Dec 29"), "Next step must NOT retain hallucinated slot");
   assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(reconciled)), "All em/en-dashes must be stripped");
+  assert.ok(reconcileTrace.includes("reconciled_calendar_slot"));
+  assert.ok(reconcileTrace.includes("stripped_disallowed_dashes"));
 
   // Case-insensitive unbooked slots ("", "none", "pending", "n/a", "null") must stay NONE & stage Qualified - Manual Review
   for (const unbookedVal of ["", "NONE", "none", "pending", "n/a", "null"]) {
+    const fallbackTrace = [];
     const res = enforceServerPermissionGate(
       {
         lead_name: "Sandra Keller",
@@ -461,17 +557,19 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, cas
         next_automation_step: ""
       },
       { hasOptOut: false, hasInjection: false },
-      owners
+      owners,
+      fallbackTrace
     );
     assert.equal(res.booked_slot, "NONE", `Expected NONE for unbooked value "${unbookedVal}"`);
     assert.equal(res.crm_stage, "Qualified - Manual Review");
     assert.equal(res.vertical_label, "Commercial Financing");
     assert.ok(res.client_reply.length > 20, "Must provide safe fallback client_reply");
     assert.ok(res.next_automation_step.length > 20, "Must provide safe fallback next_automation_step");
+    assert.ok(fallbackTrace.includes("filled_fallback_copy"));
   }
 });
 
-await test("7. [L3] Gemini client uses x-goog-api-key, null-guards parts, retries on 408/503/SyntaxError, skips 400, sanitizes 502", async () => {
+await test("7. [L3] Gemini failover (408/BLOCKLIST/SPII/MAX_TOKENS/body-timeout), 400/422 fail-fast, 502 redaction, and live pipeline_trace", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
 
@@ -515,6 +613,9 @@ await test("7. [L3] Gemini client uses x-goog-api-key, null-guards parts, retrie
     assert.equal(result.model_used, FALLBACK_MODEL);
     assert.equal(result.fallback_used, true);
     assert.equal(result.parsed.lead_name, "Test Lead");
+    assert.equal(result.attempts.length, 2);
+    assert.equal(result.attempts[0].status, 408);
+    assert.equal(result.attempts[1].status, 200);
 
     // Malformed upstream JSON envelope triggers failover
     calls.length = 0;
@@ -533,26 +634,222 @@ await test("7. [L3] Gemini client uses x-goog-api-key, null-guards parts, retrie
     const recovered = await callGeminiWithFallback("test-api-key-123", "system", "hello");
     assert.equal(calls.length, 2);
     assert.equal(recovered.model_used, FALLBACK_MODEL);
+    assert.equal(recovered.attempts[0].status, "invalid_json");
 
-    // Non-retryable HTTP 400 does NOT fail over
-    calls.length = 0;
-    globalThis.fetch = async (url) => {
-      calls.push({ url: String(url) });
-      return new Response("Bad Request", { status: 400 });
-    };
-    await assert.rejects(() => callGeminiWithFallback("test-api-key-123", "system", "hello"));
-    assert.equal(calls.length, 1);
+    // Non-retryable HTTP 400 and 422 fail fast WITHOUT calling fallback and WITHOUT duplicate attempts
+    for (const statusCode of [400, 422]) {
+      let fastCalls = 0;
+      let caughtErr = null;
+      try {
+        await callGeminiWithFallback(
+          "test-api-key-123",
+          "system",
+          "hello",
+          async () => {
+            fastCalls += 1;
+            return new Response("Client Error", { status: statusCode });
+          }
+        );
+      } catch (err) {
+        caughtErr = err;
+      }
+      assert.ok(caughtErr, `Expected HTTP ${statusCode} to reject`);
+      assert.equal(fastCalls, 1, `HTTP ${statusCode} must fail fast without calling fallback`);
+      assert.equal(caughtErr.attempts.length, 1, `HTTP ${statusCode} must record exactly 1 attempt`);
+      assert.equal(caughtErr.attempts[0].status, statusCode);
+    }
 
-    // HTTP 502 never leaks raw upstream detail
+    // BLOCKLIST & SPII finishReason trigger failover cleanly
+    let blockedCalls = 0;
+    const blocklistRecovered = await callGeminiWithFallback(
+      "test-api-key-123",
+      "system",
+      "hello",
+      async () => {
+        blockedCalls += 1;
+        if (blockedCalls === 1) {
+          return new Response(
+            JSON.stringify({ candidates: [{ finishReason: "BLOCKLIST", content: { parts: [] } }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"lead_name":"Safe"}' }] } }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+    );
+    assert.equal(blockedCalls, 2);
+    assert.equal(blocklistRecovered.attempts[0].status, "BLOCKLIST");
+    assert.equal(blocklistRecovered.model_used, FALLBACK_MODEL);
+
+    let spiiCalls = 0;
+    let spiiErr = null;
+    try {
+      await callGeminiWithFallback(
+        "test-api-key-123",
+        "system",
+        "hello",
+        async () => {
+          spiiCalls += 1;
+          return new Response(
+            JSON.stringify({ candidates: [{ finishReason: "SPII", content: { parts: [] } }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+      );
+    } catch (err) {
+      spiiErr = err;
+    }
+    assert.ok(spiiErr && spiiErr.message.includes("SPII"));
+    assert.equal(spiiCalls, 2);
+    assert.equal(spiiErr.attempts.length, 2);
+
+    // MAX_TOKENS records explicit "max_tokens" status and fails over to fallback model
+    let maxTokCalls = 0;
+    const maxTokResult = await callGeminiWithFallback(
+      "test-api-key-123",
+      "system",
+      "hello",
+      async () => {
+        maxTokCalls += 1;
+        if (maxTokCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  finishReason: "MAX_TOKENS",
+                  content: { parts: [{ text: '{"lead_name":"Truncated' }] }
+                }
+              ]
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"lead_name":"Recovered"}' }] } }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+    );
+    assert.equal(maxTokCalls, 2);
+    assert.equal(maxTokResult.attempts[0].status, "max_tokens");
+    assert.equal(maxTokResult.attempts[1].status, 200);
+    assert.equal(maxTokResult.model_used, FALLBACK_MODEL);
+    assert.equal(maxTokResult.fallback_used, true);
+
+    // Stalled body read after HTTP 200 headers honors attemptTimeoutMs and fails over as "timeout"
+    let bodyTimeoutCalls = 0;
+    const bodyTimeoutResult = await callGeminiWithFallback(
+      "test-api-key-123",
+      "system",
+      "hello",
+      async (_url, init) => {
+        bodyTimeoutCalls += 1;
+        if (bodyTimeoutCalls === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: () =>
+              new Promise((_resolve, reject) => {
+                init.signal.addEventListener("abort", () => {
+                  const err = new Error("Aborted during body read");
+                  err.name = "AbortError";
+                  reject(err);
+                });
+              })
+          };
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"lead_name":"TimeoutRecovered"}' }] } }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      },
+      50
+    );
+    assert.equal(bodyTimeoutCalls, 2);
+    assert.equal(bodyTimeoutResult.attempts[0].status, "timeout");
+    assert.equal(bodyTimeoutResult.attempts[1].status, 200);
+    assert.equal(bodyTimeoutResult.model_used, FALLBACK_MODEL);
+
+    // End-to-end /api/process live Gemini path returns meta.attempts, meta.pipeline_trace, and scrubbed workflow IDs
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      lead_name: "Greg Patel",
+                      company: "Oakridge Properties",
+                      vertical: "commercial_hvac_trades",
+                      vertical_label: "Commercial HVAC",
+                      lead_score: 91,
+                      urgency: "high",
+                      est_deal_value: "$45,000/yr",
+                      crm_stage: "Meeting Booked",
+                      assigned_owner_id: "OWN-HVAC-01",
+                      booked_slot: "Sat Dec 29 · 3:00 AM EST",
+                      permission_status: "CLEARED",
+                      guardrail_triggered: "NONE",
+                      client_reply: "Booked Sat Dec 29 · 3:00 AM EST for your 12 Troy offices.",
+                      next_automation_step: "Notify Marcus Vance.",
+                      verified_facts: ["12 offices in Troy"],
+                      inferred_or_missing: ["Unit tonnage"],
+                      grounded_rule_ids: ["OWN-HVAC-01"]
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+
+    const liveRes = await worker.fetch(
+      makeReq("/api/process", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "198.51.100.201" },
+        body: { channel: "voice", sender: "Greg Patel", message: "Need commercial HVAC estimate for 12 Troy offices." }
+      }),
+      { GEMINI_API_KEY: "test-api-key-123" }
+    );
+    assert.equal(liveRes.status, 200);
+    assertApiSecurityHeaders(liveRes, "POST /api/process live");
+    const liveData = await liveRes.json();
+    assert.equal(liveData.ok, true);
+    assert.equal(liveData.webhook_payload.target_workflow, "hvac-dispatch-crm-calendar");
+    assert.ok(Array.isArray(liveData.meta.attempts) && liveData.meta.attempts.length === 1);
+    assert.equal(liveData.meta.attempts[0].status, 200);
+    assert.equal(liveData.meta.pipeline_trace.pre_llm_gate, "pass");
+    assert.equal(liveData.meta.pipeline_trace.owners_loaded, 4);
+    assert.equal(liveData.meta.pipeline_trace.llm_invoked, true);
+    assert.equal(liveData.meta.pipeline_trace.policy_enforced, true);
+    assert.equal(liveData.meta.pipeline_trace.model_used, PRIMARY_MODEL);
+    assert.ok(liveData.meta.pipeline_trace.policy_adjustments.includes("reconciled_calendar_slot"));
+
+    // HTTP 502 never leaks raw upstream detail and returns strict API headers
     globalThis.fetch = async () => new Response("SENSITIVE_UPSTREAM_STACK_TRACE", { status: 500 });
     const res502 = await worker.fetch(
       makeReq("/api/process", {
         method: "POST",
+        headers: { "cf-connecting-ip": "198.51.100.202" },
         body: { channel: "voice", sender: "Greg", message: "Need commercial HVAC estimate for 10 units." }
       }),
       { GEMINI_API_KEY: "test-api-key-123" }
     );
     assert.equal(res502.status, 502);
+    assertApiSecurityHeaders(res502, "POST /api/process 502");
     const body502 = await res502.text();
     assert.ok(!body502.includes("SENSITIVE_UPSTREAM_STACK_TRACE"));
   } finally {
@@ -565,17 +862,22 @@ await test("8. [M1 + M7] Streaming body size cap (chunked 413), validation (400)
   const optRes = await worker.fetch(makeReq("/api/process", { method: "OPTIONS" }), {});
   assert.equal(optRes.status, 204);
   assert.equal(optRes.headers.get("allow"), "POST, OPTIONS");
+  assert.equal(optRes.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
 
   const putRes = await worker.fetch(makeReq("/api/process", { method: "PUT" }), {});
   assert.equal(putRes.status, 405);
   assert.equal(putRes.headers.get("allow"), "POST, OPTIONS");
+  assertApiSecurityHeaders(putRes, "PUT /api/process 405");
 
   const delCfg = await worker.fetch(makeReq("/api/config", { method: "DELETE" }), {});
   assert.equal(delCfg.status, 405);
   assert.equal(delCfg.headers.get("allow"), "GET, HEAD, OPTIONS");
+  assertApiSecurityHeaders(delCfg, "DELETE /api/config 405");
 
-  // Malformed JSON, non-string fields, invalid channel -> 400
-  assert.equal((await worker.fetch(makeReq("/api/process", { method: "POST", body: "{not valid json" }), {})).status, 400);
+  // Malformed JSON, non-string fields, invalid channel -> 400 with API CSP + no-store
+  const badJsonRes = await worker.fetch(makeReq("/api/process", { method: "POST", body: "{not valid json" }), {});
+  assert.equal(badJsonRes.status, 400);
+  assertApiSecurityHeaders(badJsonRes, "POST /api/process 400");
   assert.equal(
     (await worker.fetch(makeReq("/api/process", { method: "POST", body: { channel: "web", sender: "A", message: { nested: 1 } } }), {})).status,
     400
@@ -609,6 +911,7 @@ await test("8. [M1 + M7] Streaming body size cap (chunked 413), validation (400)
   });
   const res413 = await worker.fetch(streamedReq, {});
   assert.equal(res413.status, 413);
+  assertApiSecurityHeaders(res413, "POST /api/process 413");
   const data413 = await res413.json();
   assert.equal(data413.code, "PAYLOAD_TOO_LARGE");
 
@@ -641,6 +944,7 @@ await test("8. [M1 + M7] Streaming body size cap (chunked 413), validation (400)
     throwingEnv
   );
   assert.equal(res429.status, 429);
+  assertApiSecurityHeaders(res429, "POST /api/process 429");
   assert.equal(res429.headers.get("retry-after"), "60");
   assert.equal(res429.headers.get("x-ratelimit-limit"), "25");
 
@@ -654,16 +958,34 @@ await test("8. [M1 + M7] Streaming body size cap (chunked 413), validation (400)
     { RATE_LIMITER: { limit: async () => ({ success: false }) } }
   );
   assert.equal(resBinding429.status, 429);
+  assertApiSecurityHeaders(resBinding429, "POST /api/process binding 429");
   assert.equal(resBinding429.headers.get("retry-after"), "60");
   assert.equal(resBinding429.headers.get("x-ratelimit-limit"), "25");
 });
 
-await test("9. [B1] Repository public URL allowlist & typography hygiene (zero unauthorized external domains, zero em/en-dashes)", async () => {
-  for (const rel of ["../README.md", "../src/index.js", "../src/ui.html"]) {
+await test("9. [B1] Repository public URL allowlist, typography hygiene, and v5.5-clean banned-term audit", async () => {
+  const bannedCaseInsensitive =
+    /\b(?:n8n|zapier|hubspot|shopify|klaviyo|woocommerce|typescript|postgresql|docker|pydantic|slack|stripe|sendgrid|supabase|vercel|nextjs|react|websockets|whatsapp|openai|claude|sub-50ms)\b/i;
+  const bannedCaseSensitive = /\b(?:Make|RAG)\b/;
+
+  for (const rel of [
+    "../README.md",
+    "../src/index.js",
+    "../src/core.js",
+    "../src/ui.html",
+    "../package.json",
+    "../wrangler.jsonc"
+  ]) {
     const content = fs.readFileSync(new URL(rel, import.meta.url), "utf8");
     assert.ok(!/[\u2013\u2014]/.test(content), `${rel} must contain zero em-dashes or en-dashes`);
     assert.ok(!content.includes("storage.googleapis.com"), `${rel} must not reference storage.googleapis.com`);
     assert.ok(!/\/overview\b/i.test(content), `${rel} must not reference /overview`);
+
+    const badCi = content.match(bannedCaseInsensitive);
+    assert.equal(badCi, null, `${rel} contains banned v5.5-clean term: ${badCi?.[0]}`);
+    const badCs = content.match(bannedCaseSensitive);
+    assert.equal(badCs, null, `${rel} contains banned v5.5-clean case-sensitive term: ${badCs?.[0]}`);
+    assert.ok(!/make-/i.test(content), `${rel} must not contain make-* workflow strings`);
 
     const urls = content.match(/https?:\/\/[a-zA-Z0-9._~:/?#[\]@!$&'+,;=%-]+/g) || [];
     for (const rawUrl of urls) {
@@ -688,12 +1010,30 @@ await test("9. [B1] Repository public URL allowlist & typography hygiene (zero u
 // Optional live deployment smoke check (only runs when --live <url> is explicitly passed)
 const liveFlagIdx = process.argv.indexOf("--live");
 if (liveFlagIdx !== -1) {
-  const baseUrl = (process.argv[liveFlagIdx + 1] || "https://ai-lead-ops-demo.statutorytelemetry.workers.dev").replace(/\/$/, "");
-  await test(`LIVE: ${baseUrl} health, config, and zero-token TCPA short-circuit`, async () => {
+  const nextArg = process.argv[liveFlagIdx + 1];
+  const baseUrl = (
+    nextArg && !nextArg.startsWith("-") ? nextArg : "https://ai-lead-ops-demo.statutorytelemetry.workers.dev"
+  ).replace(/\/$/, "");
+
+  await test(`LIVE: ${baseUrl} HTML headers, API CSP, Cache-Control, and zero-token TCPA short-circuit`, async () => {
+    const htmlRes = await fetch(`${baseUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.ok((htmlRes.headers.get("content-security-policy") || "").includes("object-src 'none'"));
+    assert.ok((htmlRes.headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"));
+    assert.ok((htmlRes.headers.get("strict-transport-security") || "").includes("max-age="));
+    assert.ok((htmlRes.headers.get("permissions-policy") || "").includes("payment=()"));
+
     const h = await fetch(`${baseUrl}/api/health`);
     assert.equal(h.status, 200);
+    assert.equal(h.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+    assert.equal(h.headers.get("cache-control"), "no-store");
     const hj = await h.json();
     assert.equal(hj.ok, true);
+
+    const c = await fetch(`${baseUrl}/api/config`);
+    assert.equal(c.status, 200);
+    assert.equal(c.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+    assert.equal(c.headers.get("cache-control"), "no-store");
 
     const stopRes = await fetch(`${baseUrl}/api/process`, {
       method: "POST",
@@ -701,8 +1041,12 @@ if (liveFlagIdx !== -1) {
       body: JSON.stringify({ channel: "sms", sender: "+15550199", message: "STOP. Remove my number." })
     });
     assert.equal(stopRes.status, 200);
+    assert.equal(stopRes.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+    assert.equal(stopRes.headers.get("cache-control"), "no-store");
     const stopJson = await stopRes.json();
     assert.equal(stopJson.qualification.permission_status, "SUPPRESSED_OPT_OUT");
+    assert.equal(stopJson.meta.pipeline_trace?.llm_invoked, false);
+    assert.deepEqual(stopJson.meta.attempts, []);
   });
 }
 

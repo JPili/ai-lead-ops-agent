@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "dry-run": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy",
-    "test": "node tests/smoke.mjs"
+    "test": "node tests/smoke.mjs",
+    "test:live": "node tests/smoke.mjs --live"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
