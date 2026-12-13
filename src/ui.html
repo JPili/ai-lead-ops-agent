@@ -9,14 +9,14 @@
   <meta property="og:title" content="Meridian | Multi-Channel AI Lead Dispatch Console" />
   <meta property="og:description" content="Test real-time Voice, Web Form, SMS, and Email lead qualification powered by Gemini 3.6 Flash with pre-LLM TCPA and prompt-injection defense plus live CRM webhook JSON." />
   <meta property="og:url" content="https://ai-lead-ops-demo.statutorytelemetry.workers.dev/" />
-  <meta property="og:image" content="https://jpili.github.io/demos/og-meridian-ops.png" />
+  <meta property="og:image" content="https://jpili.github.io/demos/og-meridian-ops.png?v=20261213" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Meridian Multi-Channel AI Lead Dispatch Console preview" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Meridian | Multi-Channel AI Lead Dispatch Console" />
   <meta name="twitter:description" content="Live Cloudflare Worker demo for multi-channel AI lead qualification, deterministic TCPA opt-out suppression, and CRM webhook dispatch." />
-  <meta name="twitter:image" content="https://jpili.github.io/demos/og-meridian-ops.png" />
+  <meta name="twitter:image" content="https://jpili.github.io/demos/og-meridian-ops.png?v=20261213" />
   <meta name="twitter:image:alt" content="Meridian Multi-Channel AI Lead Dispatch Console preview" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23141923'/%3E%3Cpath d='M7 23V9l9 7 9-7v14' fill='none' stroke='%23d97706' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='23' r='2' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -1622,7 +1622,7 @@
     <div class="runtime-bar tabular" aria-live="polite">
       <span class="rt-cell" id="rtModel">STATE: SEEDED SAMPLE</span>
       <span class="rt-sep" aria-hidden="true">|</span>
-      <span class="rt-cell" id="rtLatency">LATENCY: --</span>
+      <span class="rt-cell" id="rtLatency">LATENCY: N/A</span>
       <span class="rt-sep" aria-hidden="true">|</span>
       <span class="rt-cell" id="rtFailover">FAILOVER: STANDBY</span>
     </div>
@@ -1681,7 +1681,7 @@
               <span class="preset-title">18-Truck Fleet Insurance Renewal</span>
               <span class="ch-code code-channel">SMS</span>
             </div>
-            <span class="preset-desc">Dec 15 renewal quote; instant business-voice SMS and CRM upsert.</span>
+            <span class="preset-desc">14-day renewal quote; instant business-voice SMS and CRM upsert.</span>
           </button>
 
           <button type="button" class="preset-btn" data-preset="3">
@@ -1920,7 +1920,7 @@
       {
         channel: "sms",
         sender: "Carlos Mendez · +1 (313) 555-0148",
-        message: "Hey this is Carlos at Mendez Freight Lines. Our current commercial auto and cargo policy for 18 box trucks renews Dec 15 and our broker just hiked our rate 22%. Can someone quote multi-policy fleet coverage fast? Paying about $62k/yr right now."
+        message: "Hey this is Carlos at Mendez Freight Lines. Our current commercial auto and cargo policy for 18 box trucks renews in 14 days and our broker just hiked our rate 22%. Can someone quote multi-policy fleet coverage fast? Paying about $62k/yr right now."
       },
       {
         channel: "sms",
@@ -2079,13 +2079,13 @@
     function setRuntimeTelemetry(meta, errorState = false) {
       if (errorState) {
         $("rtModel").textContent = "STATE: REQUEST ERROR";
-        $("rtLatency").textContent = "LATENCY: --";
+        $("rtLatency").textContent = "LATENCY: N/A";
         $("rtFailover").textContent = "FAILOVER: RETRY READY";
         return;
       }
       if (!meta) {
         $("rtModel").textContent = "STATE: SEEDED SAMPLE";
-        $("rtLatency").textContent = "LATENCY: --";
+        $("rtLatency").textContent = "LATENCY: N/A";
         $("rtFailover").textContent = "FAILOVER: STANDBY";
         return;
       }

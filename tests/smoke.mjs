@@ -36,6 +36,7 @@ const {
   RATE_LIMIT_MAX,
   getUpcomingBusinessDays,
   getRoutingOwners,
+  getInitialCrmDeals,
   detectDeterministicGuards,
   enforceServerPermissionGate,
   callGeminiWithFallback,
@@ -148,6 +149,10 @@ await test("1. GET/HEAD / serves hardened HTML with full security headers, OG me
   assert.ok(html.includes("commercial-lines-quote-flow"), "Must use scrubbed Insurance workflow ID");
   assert.ok(!html.includes("/overview"), "Must not reference /overview path");
   assert.ok(!html.includes("storage.googleapis.com"), "Must not reference storage.googleapis.com");
+  assert.ok(
+    !/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}\b|\b202\d-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\/202\d\b/i.test(html),
+    "UI HTML and presets must contain zero hardcoded expiring calendar dates"
+  );
   assert.ok(!/[\u2013\u2014]/.test(html), "Must contain zero em-dashes or en-dashes");
   assert.ok(html.includes('rel="icon" type="image/svg+xml"'), "Must include inline SVG favicon");
   assert.ok(html.includes('role="radiogroup"'), "Channel switcher must use radiogroup");
@@ -206,6 +211,68 @@ await test("2. GET/HEAD /api/health, /api/config, 405, and 404 return strict API
   const eveningDays = getUpcomingBusinessDays(eveningEt);
   assert.equal(eveningDays[0].label, "Fri Dec 04");
   assert.equal(eveningDays[1].label, "Mon Dec 07");
+
+  // Invalid Date falls back safely without throwing and returns 2 non-weekend labels
+  const invalidFallbackDays = getUpcomingBusinessDays(new Date("invalid"));
+  assert.equal(invalidFallbackDays.length, 2);
+  for (const d of invalidFallbackDays) {
+    assert.ok(!/^(Sat|Sun)\b/.test(d.label), `Fallback day must not be weekend: ${d.label}`);
+  }
+
+  // Throwing Intl.DateTimeFormat degrades cleanly to evergreen business-day fallback labels
+  const origDateTimeFormat = Intl.DateTimeFormat;
+  try {
+    Intl.DateTimeFormat = function () {
+      throw new RangeError("Simulated missing IANA timezone data");
+    };
+    const degradedDays = getUpcomingBusinessDays(new Date("2026-12-14T15:00:00.000Z"));
+    assert.deepEqual(degradedDays, [
+      { label: "Next Business Day", tz: "EST" },
+      { label: "Following Business Day", tz: "EST" }
+    ]);
+    const degradedDeals = getInitialCrmDeals(new Date("2026-12-14T15:00:00.000Z"));
+    assert.equal(degradedDeals.length, 3);
+    assert.ok(degradedDeals[0].booked_slot.startsWith("Next Business Day"));
+    assert.ok(degradedDeals[0].timestamp.endsWith("EST"));
+  } finally {
+    Intl.DateTimeFormat = origDateTimeFormat;
+  }
+
+  // Seeded deals stay evergreen across seasons & DST transitions (Today reflects today's NY tz, not Monday's slot tz)
+  const hardcodedMonthDayRe =
+    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}\b|\b202\d-\d{2}-\d{2}\b/i;
+  for (const [sampleDate, expectedTodayTz, expectedSlotTz] of [
+    [new Date("2026-12-14T15:00:00.000Z"), "EST", "EST"],
+    [new Date("2027-06-15T15:00:00.000Z"), "EDT", "EDT"],
+    [new Date("2027-03-12T22:00:00.000Z"), "EST", "EDT"],
+    [new Date("2027-11-05T21:00:00.000Z"), "EDT", "EST"]
+  ]) {
+    const sampleDeals = getInitialCrmDeals(sampleDate);
+    assert.ok(
+      sampleDeals[0].booked_slot.endsWith(expectedSlotTz),
+      `Upcoming slot should reflect ${expectedSlotTz}: ${sampleDeals[0].booked_slot}`
+    );
+    for (const deal of sampleDeals) {
+      assert.ok(
+        deal.timestamp.endsWith(expectedTodayTz),
+        `Seeded Today timestamp should reflect ${expectedTodayTz}: ${deal.timestamp}`
+      );
+      const slot = deal.booked_slot && deal.booked_slot !== "NONE" ? deal.booked_slot : "";
+      const stripSlot = (s) => (slot ? String(s).split(slot).join("") : String(s));
+      for (const fieldVal of [
+        stripSlot(deal.summary),
+        stripSlot(deal.client_reply),
+        stripSlot(deal.next_automation_step),
+        ...deal.verified_facts,
+        ...deal.inferred_or_missing
+      ]) {
+        assert.ok(
+          !hardcodedMonthDayRe.test(fieldVal),
+          `Seeded deal ${deal.deal_id} must not hardcode calendar dates: ${fieldVal}`
+        );
+      }
+    }
+  }
 
   const cfgRes = await worker.fetch(makeReq("/api/config"), {});
   assert.equal(cfgRes.status, 200);
@@ -536,6 +603,60 @@ await test("6. [H6] Post-LLM enforceServerPermissionGate enforces lockdowns, slo
   assert.ok(!/[\u2013\u2014]/.test(JSON.stringify(reconciled)), "All em/en-dashes must be stripped");
   assert.ok(reconcileTrace.includes("reconciled_calendar_slot"));
   assert.ok(reconcileTrace.includes("stripped_disallowed_dashes"));
+
+  // Full weekday "Saturday, Dec 19" without a clock time must also be replaced cleanly, and female owner fallback stays gender-neutral
+  const satReconciled = enforceServerPermissionGate(
+    {
+      lead_name: "Sandra Keller",
+      company: "Midwest Equity",
+      vertical: "commercial_financing_cre",
+      lead_score: 88,
+      urgency: "high",
+      est_deal_value: "$2.4M",
+      crm_stage: "Meeting Booked",
+      assigned_owner_id: "OWN-FIN-02",
+      booked_slot: "Sat Dec 19 · 3:00 PM EST",
+      permission_status: "CLEARED",
+      guardrail_triggered: "NONE",
+      client_reply: "Thanks Sandra, Elena Rostova will meet you on Saturday, Dec 19 to review terms.",
+      next_automation_step: "Hold Saturday, Dec 19 on calendar.",
+      verified_facts: ["28-unit commercial building"],
+      inferred_or_missing: ["Updated rent roll"],
+      grounded_rule_ids: ["OWN-FIN-02"]
+    },
+    { hasOptOut: false, hasInjection: false },
+    owners
+  );
+  const finExpectedSlot = owners[1].calendar_slots[0];
+  assert.equal(satReconciled.booked_slot, finExpectedSlot);
+  assert.ok(satReconciled.client_reply.includes(finExpectedSlot));
+  assert.ok(!satReconciled.client_reply.includes("Saturday"), "Must strip hallucinated Saturday date");
+  assert.ok(!satReconciled.next_automation_step.includes("Saturday"), "Must strip Saturday in next step");
+
+  const elenaFallback = enforceServerPermissionGate(
+    {
+      lead_name: "Sandra Keller",
+      company: "Midwest Equity",
+      vertical: "commercial_financing_cre",
+      lead_score: 88,
+      urgency: "high",
+      est_deal_value: "$2.4M",
+      crm_stage: "Meeting Booked",
+      assigned_owner_id: "OWN-FIN-02",
+      booked_slot: "Sat Dec 19 · 3:00 PM EST",
+      permission_status: "CLEARED",
+      guardrail_triggered: "NONE",
+      client_reply: "Confirmed for tomorrow at 3:00 PM.",
+      next_automation_step: "Hold tomorrow at 3:00 PM.",
+      verified_facts: ["28-unit commercial building"],
+      inferred_or_missing: ["Updated rent roll"],
+      grounded_rule_ids: ["OWN-FIN-02"]
+    },
+    { hasOptOut: false, hasInjection: false },
+    owners
+  );
+  assert.ok(elenaFallback.client_reply.includes("on their calendar"), "Fallback must use gender-neutral pronoun");
+  assert.ok(!elenaFallback.client_reply.includes("on his calendar"), "Must not misgender Elena Rostova");
 
   // Case-insensitive unbooked slots ("", "none", "pending", "n/a", "null") must stay NONE & stage Qualified - Manual Review
   for (const unbookedVal of ["", "NONE", "none", "pending", "n/a", "null"]) {

@@ -15,7 +15,7 @@ Inbound Voice / Web / SMS / Email Payload
 |  1. Native Cloudflare Rate Limiting (25 req / 60s)     |
 |  2. 16 KB Payload Cap + Strict Type/Sender Hygiene     |
 |  3. Deterministic TCPA & Prompt-Injection Gate         |
-|     -> Short-circuits BEFORE LLM (0 tokens, ~1ms)      |
+|     -> Short-circuits BEFORE LLM (0 LLM tokens)        |
 |  4. Gemini 3.6 Flash -> 3.5 Flash Lite Failover        |
 |     -> Strict JSON responseSchema, x-goog-api-key hdr  |
 |  5. Post-LLM Permission Gate + Slot Reconciliation     |

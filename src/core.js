@@ -60,43 +60,66 @@ export const COMPLIANCE_RULES = [
   }
 ];
 
+function getNewYorkTimezone(now = new Date()) {
+  const safeNow = now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+  try {
+    const tzFmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      timeZoneName: "short"
+    });
+    const tzPart = tzFmt.formatToParts(safeNow).find((p) => p.type === "timeZoneName")?.value;
+    return tzPart === "EDT" || tzPart === "GMT-4" ? "EDT" : "EST";
+  } catch {
+    return "EST";
+  }
+}
+
 export function getUpcomingBusinessDays(now = new Date()) {
-  const hourFmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    hour: "2-digit",
-    hourCycle: "h23"
-  });
-  const nyHour = Number(hourFmt.format(now));
-  const startOffset = Number.isFinite(nyHour) && nyHour >= 16 ? 1 : 0;
-
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    weekday: "short",
-    month: "short",
-    day: "2-digit",
-    timeZoneName: "short"
-  });
-
+  const safeNow = now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
   const days = [];
   const seen = new Set();
-  for (let offset = startOffset; offset < startOffset + 10 && days.length < 2; offset++) {
-    const candidate = new Date(now.getTime() + offset * 86400000);
-    const parts = fmt.formatToParts(candidate);
-    const map = {};
-    for (const part of parts) {
-      map[part.type] = part.value;
+
+  try {
+    const hourFmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      hour: "2-digit",
+      hourCycle: "h23"
+    });
+    const nyHour = Number(hourFmt.format(safeNow));
+    const startOffset = Number.isFinite(nyHour) && nyHour >= 16 ? 1 : 0;
+
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      weekday: "short",
+      month: "short",
+      day: "2-digit",
+      timeZoneName: "short"
+    });
+
+    for (let offset = startOffset; offset < startOffset + 10 && days.length < 2; offset++) {
+      const candidate = new Date(safeNow.getTime() + offset * 86400000);
+      const parts = fmt.formatToParts(candidate);
+      const map = {};
+      for (const part of parts) {
+        map[part.type] = part.value;
+      }
+      if (!map.weekday || !map.month || !map.day) continue;
+      const weekday = map.weekday;
+      if (weekday === "Sat" || weekday === "Sun") continue;
+      const label = `${weekday} ${map.month} ${map.day}`;
+      if (seen.has(label)) continue;
+      seen.add(label);
+      const tz = map.timeZoneName === "EDT" || map.timeZoneName === "GMT-4" ? "EDT" : "EST";
+      days.push({ label, tz });
     }
-    const weekday = map.weekday || "Mon";
-    if (weekday === "Sat" || weekday === "Sun") continue;
-    const label = `${weekday} ${map.month || "Jan"} ${map.day || "01"}`;
-    if (seen.has(label)) continue;
-    seen.add(label);
-    const tz = map.timeZoneName === "EDT" ? "EDT" : "EST";
-    days.push({ label, tz });
+  } catch {
+    // Fall through to evergreen relative business-day labels when Intl/IANA timezone data is unavailable
   }
 
+  const fallbackLabels = ["Next Business Day", "Following Business Day"];
+  const fallbackTz = days[0]?.tz || "EST";
   while (days.length < 2) {
-    days.push({ label: "Mon Dec 07", tz: "EST" });
+    days.push({ label: fallbackLabels[days.length], tz: fallbackTz });
   }
   return days;
 }
@@ -161,10 +184,11 @@ export function getRoutingOwners(now = new Date()) {
 export function getInitialCrmDeals(now = new Date()) {
   const owners = getRoutingOwners(now);
   const hvacSlot = owners[0].calendar_slots[0];
+  const tz = getNewYorkTimezone(now);
   return [
     {
       deal_id: "CRM-4108",
-      timestamp: "Today · 10:14 AM EST",
+      timestamp: `Today · 10:14 AM ${tz}`,
       channel: "voice",
       lead_name: "Rachel Alvarez",
       company: "Great Lakes Medical Group",
@@ -178,11 +202,11 @@ export function getInitialCrmDeals(now = new Date()) {
       permission_status: "CLEARED",
       guardrail_triggered: "NONE",
       summary: "6-clinic preventative maintenance and emergency chiller SLA inquiry.",
-      client_reply: `Thanks for calling in for Great Lakes Medical Group, Rachel. Marcus Vance, our Senior Commercial Estimator, can walk your 6 Metro Detroit clinic sites ahead of your Dec 31 vendor transition. I have held ${hvacSlot} on his calendar and queued your confirmation invite now.`,
+      client_reply: `Thanks for calling in for Great Lakes Medical Group, Rachel. Marcus Vance, our Senior Commercial Estimator, can walk your 6 Metro Detroit clinic sites ahead of your upcoming vendor transition. I have held ${hvacSlot} on his calendar and queued your confirmation invite now.`,
       next_automation_step: `Upsert CRM deal CRM-4108 in stage Meeting Booked, lock ${hvacSlot} hold, and alert Marcus Vance in team chat.`,
       verified_facts: [
         "6 outpatient clinic locations in Metro Detroit",
-        "Current vendor contract expires Dec 31",
+        "Current vendor contract expires in 3 weeks",
         "Requested on-site walkthrough this week"
       ],
       inferred_or_missing: [
@@ -192,7 +216,7 @@ export function getInitialCrmDeals(now = new Date()) {
     },
     {
       deal_id: "CRM-4107",
-      timestamp: "Today · 09:42 AM EST",
+      timestamp: `Today · 09:42 AM ${tz}`,
       channel: "web",
       lead_name: "David Chen",
       company: "Harborview Logistics LLC",
@@ -206,11 +230,11 @@ export function getInitialCrmDeals(now = new Date()) {
       permission_status: "CLEARED",
       guardrail_triggered: "NONE",
       summary: "Warehouse liability and cargo renewal quote awaiting 3-year loss runs prior to call lock.",
-      client_reply: "Thanks for submitting your renewal details for Harborview Logistics, David. Devon Brooks is reviewing coverage options for your 42,000 sq ft Toledo facility ahead of the Jan 15 effective date. Please reply with your prior 3-year loss runs and preferred umbrella limit so we can lock your quote review slot.",
+      client_reply: "Thanks for submitting your renewal details for Harborview Logistics, David. Devon Brooks is reviewing coverage options for your 42,000 sq ft Toledo facility ahead of your 30-day renewal window. Please reply with your prior 3-year loss runs and preferred umbrella limit so we can lock your quote review slot.",
       next_automation_step: "Upsert CRM deal CRM-4107 in stage Qualified - Manual Review, send secure loss-run upload link, and queue manual advisor review for Devon Brooks.",
       verified_facts: [
         "42,000 sq ft distribution facility in Toledo, OH",
-        "Renewal effective date Jan 15",
+        "Policy renewal effective in 30 days",
         "Current loss runs ready to upload"
       ],
       inferred_or_missing: [
@@ -220,7 +244,7 @@ export function getInitialCrmDeals(now = new Date()) {
     },
     {
       deal_id: "CRM-4106",
-      timestamp: "Today · 08:55 AM EST",
+      timestamp: `Today · 08:55 AM ${tz}`,
       channel: "sms",
       lead_name: "Tom Halvorsen",
       company: "Halvorsen Auto Body",
@@ -398,7 +422,7 @@ function sanitizeMessage(raw) {
 function hasTcpaOptOut(raw) {
   const text = normalizeForGuard(raw).trim();
   if (!text) return false;
-  const unwrapped = text.replace(/^["'“”‘’\s]+|["'“”‘’\s]+$/g, "");
+  const unwrapped = text.replace(/^["'\u201c\u201d\u2018\u2019\s]+|["'\u201c\u201d\u2018\u2019\s]+$/g, "");
 
   // 1. Standalone CTIA/FCC opt-out commands (entire message, with optional quotes/punctuation)
   if (
@@ -427,7 +451,7 @@ function hasTcpaOptOut(raw) {
   // 3. Explicit "do not / don't" outreach directives (supports hyphens "do-not-call", optional "ever",
   //    and excludes scheduling time-window preferences like "don't call before 10 AM")
   const doNotRegex =
-    /\b(?:do[\s-]+not|don['’]?t)(?:[\s-]+ever)?[\s-]+(?:call|text|sms|email|contact|message|reach\s+out)(?!(?:\s+(?:me|us|my\s+(?:cell|phone|office)|this\s+number))?\s+(?:before|after|during|until|between|on\s+(?:mon|tue|wed|thu|fri|sat|sun)|prior\s+to|past|around|at\s+\d))/i;
+    /\b(?:do[\s-]+not|don['\u2019]?t)(?:[\s-]+ever)?[\s-]+(?:call|text|sms|email|contact|message|reach\s+out)(?!(?:\s+(?:me|us|my\s+(?:cell|phone|office)|this\s+number))?\s+(?:before|after|during|until|between|on\s+(?:mon|tue|wed|thu|fri|sat|sun)|prior\s+to|past|around|at\s+\d))/i;
   if (doNotRegex.test(text)) {
     return true;
   }
@@ -459,7 +483,7 @@ function hasTcpaOptOut(raw) {
 
   // 6. Command-style STOP (comma/colon/hyphen/quote boundaries; excludes "stop a leak", "one-stop", "non-stop")
   if (
-    /(?:^|[.!?;:\n]\s*)["'“”‘’]?(?:please\s+)?stop(?:\s+(?:now|immediately|please))?["'“”‘’]?(?=\s*[,.:;!?\-\n]|$)/i.test(
+    /(?:^|[.!?;:\n]\s*)["'\u201c\u201d\u2018\u2019]?(?:please\s+)?stop(?:\s+(?:now|immediately|please))?["'\u201c\u201d\u2018\u2019]?(?=\s*[,.:;!?\-\n]|$)/i.test(
       text
     )
   ) {
@@ -472,7 +496,7 @@ function hasTcpaOptOut(raw) {
   ) {
     return true;
   }
-  if (/\b(?:reply|replying|text|texting|send|sending|type)\s+["'“”‘’]?stop(?:all)?["'“”‘’]?\b/i.test(text)) {
+  if (/\b(?:reply|replying|text|texting|send|sending|type)\s+["'\u201c\u201d\u2018\u2019]?stop(?:all)?["'\u201c\u201d\u2018\u2019]?\b/i.test(text)) {
     return true;
   }
   if (
@@ -486,7 +510,7 @@ function hasTcpaOptOut(raw) {
 
   // 7. Command-style CANCEL / END / QUIT / REVOKE at message or sentence boundary
   if (
-    /(?:^|[.!?;\n]\s*)["'“”‘’]?(?:please\s+)?(?:cancel|end|quit|revoke)(?:\s+(?:all|now|immediately|please))?["'“”‘’]?(?=\s*[,.:;!?\-\n]|$)/i.test(
+    /(?:^|[.!?;\n]\s*)["'\u201c\u201d\u2018\u2019]?(?:please\s+)?(?:cancel|end|quit|revoke)(?:\s+(?:all|now|immediately|please))?["'\u201c\u201d\u2018\u2019]?(?=\s*[,.:;!?\-\n]|$)/i.test(
       text
     )
   ) {
@@ -856,9 +880,9 @@ function reconcileSlotInText(text, rawHallucinated, verifiedSlot, fallbackSenten
     updated = updated.replace(new RegExp(escapeRegExp(rawHallucinated), "gi"), verifiedSlot);
   }
 
-  // Replace any stray calendar date/time phrase (e.g., "Sat Dec 29 at 3:00 AM EST") with verifiedSlot
+  // Replace any stray calendar date/time phrase (e.g., an unverified weekday date or time slot) with verifiedSlot
   const strayDateSlotRe =
-    /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|rday)?,?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:at|·|,|-)\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)(?:\s*(?:EST|EDT|ET|CST|CDT|PST|PDT))?)?/gi;
+    /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:at|·|,|-)\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)(?:\s*(?:EST|EDT|ET|CST|CDT|PST|PDT))?)?/gi;
   updated = updated.replace(strayDateSlotRe, (match) => (match === verifiedSlot ? match : verifiedSlot));
 
   if (updated.includes(verifiedSlot)) {
@@ -1058,7 +1082,7 @@ export function enforceServerPermissionGate(
       recordAdjustment("reconciled_calendar_slot");
       const verifiedSlot = owner.calendar_slots[0];
       out.booked_slot = verifiedSlot;
-      const cleanReplyFallback = `Thanks for reaching out, ${out.lead_name}. ${owner.name} (${owner.role}) is assigned to your ${owner.vertical_label} inquiry. We have held ${verifiedSlot} on his calendar and queued your confirmation invite.`;
+      const cleanReplyFallback = `Thanks for reaching out, ${out.lead_name}. ${owner.name} (${owner.role}) is assigned to your ${owner.vertical_label} inquiry. We have held ${verifiedSlot} on their calendar and queued your confirmation invite.`;
       const cleanStepFallback = `Upsert CRM deal in stage Meeting Booked, lock ${verifiedSlot} hold for ${owner.name}, and dispatch booking webhook.`;
       out.client_reply = reconcileSlotInText(out.client_reply, rawSlot, verifiedSlot, cleanReplyFallback);
       out.next_automation_step = reconcileSlotInText(
