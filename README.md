@@ -1,5 +1,7 @@
 # Meridian AI Lead Ops - Multi-Channel Qualification & TCPA Guardrail Agent
 
+[![CI](https://github.com/JPili/ai-lead-ops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/JPili/ai-lead-ops-agent/actions/workflows/ci.yml)
+
 Live zero-login demo: **[ai-lead-ops-demo.statutorytelemetry.workers.dev](https://ai-lead-ops-demo.statutorytelemetry.workers.dev)**
 
 A serverless Cloudflare Worker demonstrating production AI lead qualification across **Voice, Web Form, SMS, and Email** channels with deterministic pre-LLM TCPA opt-out suppression, prompt-injection blocking, verified-vs-inferred fact separation, dynamic upcoming business-day calendar holds, and structured CRM and webhook JSON payloads.
@@ -54,3 +56,13 @@ To run an optional live smoke check against a deployed Worker URL:
 ```bash
 npm run test:live
 ```
+
+## Related Repositories
+
+- [JPili/ecom-agent-orchestrator](https://github.com/JPili/ecom-agent-orchestrator) - Cloudflare Workers multi-store AI supervisor with single-use `HMAC-SHA256` write approvals
+- [JPili/idempotent-webhook-ledger](https://github.com/JPili/idempotent-webhook-ledger) - Clean-room Python 3 idempotent payment webhook and integer-cent ledger engine
+- [JPili/ecom-ai-triage-agent](https://github.com/JPili/ecom-ai-triage-agent) - Cloudflare Workers e-commerce support triage desk with anti-leakage retrieval and structured webhooks
+
+## License
+
+MIT - Built by [Joshua Pili](https://github.com/JPili). Portfolio & engineering notes: [jpili.github.io](https://jpili.github.io/).
