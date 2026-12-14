@@ -18,6 +18,36 @@
   <meta name="twitter:description" content="Live Cloudflare Worker demo for multi-channel AI lead qualification, deterministic TCPA opt-out suppression, and CRM webhook dispatch." />
   <meta name="twitter:image" content="https://jpili.github.io/demos/og-meridian-ops.png?v=20261213" />
   <meta name="twitter:image:alt" content="Meridian Multi-Channel AI Lead Dispatch Console preview" />
+  <link rel="canonical" href="https://ai-lead-ops-demo.statutorytelemetry.workers.dev/" />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Meridian Multi-Channel AI Lead Dispatch Console",
+      "url": "https://ai-lead-ops-demo.statutorytelemetry.workers.dev/",
+      "applicationCategory": "BusinessApplication",
+      "operatingSystem": "Web",
+      "description": "Zero-login multi-channel AI lead qualification console on Cloudflare Workers with deterministic pre-LLM TCPA opt-out suppression, prompt-injection defense, verified vs. inferred fact separation, upcoming business-day calendar holds, and structured CRM webhook JSON.",
+      "image": "https://jpili.github.io/demos/og-meridian-ops.png?v=20261213",
+      "author": {
+        "@type": "Person",
+        "name": "Joshua Pili",
+        "url": "https://jpili.github.io/"
+      },
+      "codeRepository": "https://github.com/JPili/ai-lead-ops-agent",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "featureList": [
+        "Multi-channel Voice, Web Form, SMS, and Email lead qualification",
+        "Deterministic pre-LLM TCPA opt-out suppression and prompt-injection blocking",
+        "Verified vs. inferred fact separation with dynamic business-day calendar holds",
+        "Structured CRM upsert and webhook JSON payload generation"
+      ]
+    }
+  </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23141923'/%3E%3Cpath d='M7 23V9l9 7 9-7v14' fill='none' stroke='%23d97706' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='23' r='2' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -28,6 +58,7 @@
       --header-track: #1b2230;
       --header-surface: #222b3c;
       --header-border: #2c3546;
+      --header-control-border: #7688a1;
       --on-dark: #f8fafc;
       --on-dark-muted: #cbd5e1;
       --on-dark-dim: #94a3b8;
@@ -39,6 +70,7 @@
       --row-selected: #eef2f7;
       --border: #d8dee6;
       --border-strong: #bcc5d3;
+      --border-control: #6b7a8f;
       --row-divider: #e4e8ef;
 
       --ink: #111827;
@@ -84,7 +116,7 @@
     }
 
     html {
-      font-size: 16px;
+      font-size: 100%;
       background: var(--canvas);
       overflow-x: clip;
     }
@@ -141,9 +173,12 @@
 
     .skip-link {
       position: absolute;
-      top: -48px;
+      top: -64px;
       left: 16px;
       z-index: 100;
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
       padding: 8px 14px;
       border-radius: var(--radius-xs);
       background: var(--amber-action);
@@ -154,6 +189,15 @@
 
     .skip-link:focus {
       top: 10px;
+    }
+
+    #mainContent:focus:not(:focus-visible) {
+      outline: none;
+    }
+
+    #mainContent:focus-visible {
+      outline: 2px solid var(--amber-action);
+      outline-offset: -2px;
     }
 
     .tabular { font-variant-numeric: tabular-nums; }
@@ -257,7 +301,7 @@
       min-height: 36px;
       padding: 6px 12px;
       border-radius: var(--radius-xs);
-      border: 1px solid var(--header-border);
+      border: 1px solid var(--header-control-border);
       background: var(--header-surface);
       color: var(--on-dark);
       font-size: 0.8125rem;
@@ -269,14 +313,14 @@
 
     .nav-btn:hover {
       background: #2b364a;
-      border-color: var(--on-dark-dim);
+      border-color: var(--on-dark-muted);
     }
 
     .nav-link {
       display: inline-flex;
       align-items: center;
       min-height: 36px;
-      padding: 0 4px;
+      padding: 0.35rem 0.25rem;
       font-size: 0.8125rem;
       font-weight: 600;
       color: var(--on-dark-muted);
@@ -401,7 +445,7 @@
       max-width: 1440px;
       margin: 0 auto;
       display: grid;
-      grid-template-columns: 352px minmax(0, 1fr);
+      grid-template-columns: min(22rem, 38%) minmax(0, 1fr);
       min-height: calc(100vh - 104px);
       background: var(--canvas);
       border-left: 1px solid var(--border);
@@ -437,11 +481,11 @@
     /* Accessible 4-Channel Radio Switcher */
     .ch-switcher {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 1px;
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border-control);
       border-radius: var(--radius-sm);
-      background: var(--border);
+      background: var(--border-control);
     }
 
     .ch-btn {
@@ -449,7 +493,7 @@
       border: none;
       background: var(--sheet);
       color: var(--ink-secondary);
-      padding: 6px 4px;
+      padding: 0.45rem 0.25rem;
       font-size: 0.75rem;
       font-weight: 700;
       letter-spacing: 0.02em;
@@ -508,7 +552,7 @@
       text-align: left;
       padding: 10px 12px;
       border-radius: var(--radius-sm);
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border-control);
       background: var(--sheet);
       cursor: pointer;
       display: flex;
@@ -600,7 +644,7 @@
     .text-area {
       width: 100%;
       border-radius: var(--radius-sm);
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border-control);
       background: var(--sheet);
       color: var(--ink);
       padding: 8px 10px;
@@ -609,8 +653,14 @@
       transition: border-color 150ms var(--ease);
     }
 
-    .text-input { min-height: 38px; }
+    .text-input { min-height: 40px; }
     .text-area { resize: vertical; min-height: 84px; }
+
+    .text-input[aria-invalid="true"],
+    .text-area[aria-invalid="true"] {
+      border-color: var(--crimson);
+      box-shadow: 0 0 0 1px var(--crimson);
+    }
 
     .text-input::placeholder,
     .text-area::placeholder {
@@ -620,7 +670,7 @@
 
     .text-input:hover,
     .text-area:hover {
-      border-color: var(--ink-muted);
+      border-color: var(--ink);
     }
 
     .text-input:focus,
@@ -630,7 +680,7 @@
 
     .btn-dispatch {
       width: 100%;
-      min-height: 42px;
+      min-height: 44px;
       padding: 10px 14px;
       border-radius: var(--radius-sm);
       border: 1px solid var(--amber-action);
@@ -645,6 +695,10 @@
       justify-content: center;
       gap: 8px;
       transition: background 150ms var(--ease), border-color 150ms var(--ease);
+    }
+
+    .btn-dispatch:focus-visible {
+      outline-color: var(--header-bg);
     }
 
     .btn-dispatch:hover:not(:disabled) {
@@ -706,12 +760,12 @@
     }
 
     .error-dismiss {
-      border: 1px solid var(--crimson-border);
+      border: 1px solid var(--crimson);
       background: #ffffff;
       color: var(--crimson);
       border-radius: var(--radius-xs);
-      min-height: 28px;
-      padding: 2px 8px;
+      min-height: 32px;
+      padding: 4px 10px;
       font-size: 0.75rem;
       font-weight: 600;
       cursor: pointer;
@@ -814,6 +868,7 @@
       letter-spacing: -0.025em;
       color: var(--ink);
       line-height: 1.22;
+      overflow-wrap: anywhere;
     }
 
     .exec-sub {
@@ -879,7 +934,7 @@
     /* Two-Column Reply & Calendar Hold Band */
     .action-split {
       display: grid;
-      grid-template-columns: minmax(0, 1.32fr) minmax(280px, 0.98fr);
+      grid-template-columns: minmax(0, 1.32fr) minmax(min(280px, 100%), 0.98fr);
       background: var(--sheet);
       border-bottom: 1px solid var(--border);
     }
@@ -913,10 +968,10 @@
     }
 
     .btn-outline {
-      min-height: 32px;
-      padding: 4px 11px;
+      min-height: 36px;
+      padding: 5px 12px;
       border-radius: var(--radius-xs);
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border-control);
       background: var(--sheet);
       color: var(--ink);
       font-size: 0.75rem;
@@ -924,13 +979,14 @@
       cursor: pointer;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 5px;
       transition: background 150ms var(--ease), border-color 150ms var(--ease);
     }
 
     .btn-outline:hover:not(:disabled) {
       background: var(--rail-bg);
-      border-color: var(--ink-muted);
+      border-color: var(--ink);
     }
 
     .btn-outline:disabled {
@@ -939,10 +995,10 @@
     }
 
     .btn-outline-dark {
-      min-height: 32px;
-      padding: 4px 11px;
+      min-height: 36px;
+      padding: 5px 12px;
       border-radius: var(--radius-xs);
-      border: 1px solid var(--header-border);
+      border: 1px solid var(--header-control-border);
       background: var(--header-surface);
       color: var(--on-dark);
       font-size: 0.75rem;
@@ -950,13 +1006,14 @@
       cursor: pointer;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 5px;
       transition: background 150ms var(--ease), border-color 150ms var(--ease);
     }
 
     .btn-outline-dark:hover:not(:disabled) {
       background: #2b364a;
-      border-color: var(--on-dark-dim);
+      border-color: var(--on-dark-muted);
     }
 
     .btn-outline-dark:disabled {
@@ -973,6 +1030,7 @@
       font-size: 0.875rem;
       line-height: 1.56;
       max-width: 72ch;
+      overflow-wrap: anywhere;
     }
 
     .reply-box.suppressed {
@@ -1050,7 +1108,7 @@
 
     .kv-grid {
       display: grid;
-      grid-template-columns: 116px minmax(0, 1fr);
+      grid-template-columns: minmax(7.25rem, auto) minmax(0, 1fr);
       row-gap: 6px;
       column-gap: 10px;
       font-size: 0.8125rem;
@@ -1169,16 +1227,20 @@
     }
 
     .filter-btn {
-      min-height: 32px;
-      border: 1px solid var(--border-strong);
+      min-height: 34px;
+      min-width: 44px;
+      border: 1px solid var(--border-control);
       background: var(--sheet);
       color: var(--ink-secondary);
-      padding: 4px 10px;
+      padding: 0.35rem 0.625rem;
       border-radius: var(--radius-xs);
       font-family: var(--font-mono);
       font-size: 0.75rem;
       font-weight: 600;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
     }
 
@@ -1265,7 +1327,7 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 2px;
+      padding: 0.35rem 0.125rem;
       min-height: 32px;
       border: none;
       background: transparent;
@@ -1293,13 +1355,29 @@
       font-weight: 700;
       color: var(--ink);
       line-height: 1.3;
+      overflow-wrap: anywhere;
     }
 
     .org-sub {
       font-size: 0.75rem;
       color: var(--ink-muted);
       line-height: 1.35;
+      overflow-wrap: anywhere;
     }
+
+    .cell-nowrap { white-space: nowrap; }
+    .cell-value { font-weight: 600; color: var(--ink); white-space: nowrap; }
+    .cell-score { font-weight: 700; }
+    .score-high { color: var(--emerald); }
+    .score-mid { color: var(--amber-text); }
+    .score-zero { color: var(--crimson); }
+    .cell-owner { white-space: nowrap; color: var(--ink); font-weight: 500; }
+    .cell-slot { white-space: nowrap; font-weight: 600; }
+    .slot-text-ok { color: var(--emerald); }
+    .slot-text-pending { color: var(--amber-text); }
+    .slot-text-blocked { color: var(--crimson); }
+    .rule-id-owner { font-size: 0.75rem; color: var(--steel); }
+    .rule-id-policy { font-size: 0.75rem; color: var(--crimson); }
 
     .live-flag {
       display: inline-block;
@@ -1481,6 +1559,10 @@
     }
 
     .footer-bar a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 32px;
+      padding: 0.3rem 0;
       color: var(--ink);
       font-weight: 700;
       text-decoration: none;
@@ -1491,12 +1573,12 @@
       text-decoration: underline;
     }
 
-    /* Responsive Adaptation */
-    @media (max-width: 1220px) {
+    /* Responsive Adaptation (em-based so 200% text resize reflows cleanly) */
+    @media (max-width: 76.25em) {
       .shell { grid-template-columns: 336px minmax(0, 1fr); }
     }
 
-    @media (max-width: 1080px) {
+    @media (max-width: 67.5em) {
       .shell {
         grid-template-columns: 1fr;
         border-left: none;
@@ -1513,10 +1595,65 @@
       .table-scroll-hint { display: block; }
     }
 
-    @media (max-width: 640px) {
+    /* WCAG 2.1 AA / Touch Target Floor (>=44x44px on compact viewports & coarse pointers) */
+    @media (max-width: 47.5em), (pointer: coarse) {
+      .nav-btn,
+      .nav-link {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 12px;
+      }
+      .ch-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 4px;
+      }
+      .preset-btn {
+        min-height: 44px;
+        padding: 12px;
+      }
+      .text-input {
+        min-height: 44px;
+        font-size: 1rem;
+      }
+      .text-area {
+        font-size: 1rem;
+      }
+      .btn-dispatch {
+        min-height: 44px;
+      }
+      .btn-outline,
+      .btn-outline-dark,
+      .error-dismiss {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 14px;
+      }
+      .tab-btn {
+        min-height: 44px;
+        min-width: 44px;
+      }
+      .filter-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 12px;
+      }
+      .deal-trigger {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 4px;
+      }
+      .footer-bar a {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 4px;
+      }
+    }
+
+    @media (max-width: 40em) {
       .topbar { padding: 8px 14px; gap: 8px; }
       .brand-sep, .brand-sub, .edge-status, .nav-link-source, .kbd-hint { display: none; }
-      .nav-btn { padding: 6px 10px; font-size: 0.75rem; }
+      .nav-btn { padding: 8px 10px; font-size: 0.75rem; }
       .concourse-track { padding: 8px 14px; gap: 8px; }
       .gate-chevron { display: none; }
       .gate-rail {
@@ -1549,12 +1686,24 @@
         gap: 4px;
       }
       .tab-group::-webkit-scrollbar { display: none; }
-      .tab-btn { flex-shrink: 0; padding: 10px 6px; font-size: 0.75rem; gap: 5px; }
-      .filter-btn { min-height: 36px; padding: 6px 10px; }
+      .tab-btn { flex-shrink: 0; padding: 10px 8px; font-size: 0.75rem; gap: 5px; }
     }
 
-    @media (max-width: 480px) {
+    @media (max-width: 30em) {
       .tab-group { justify-content: flex-start; gap: 6px; }
+      .stamp {
+        white-space: normal;
+        max-width: 100%;
+        overflow-wrap: break-word;
+      }
+    }
+
+    @media (max-width: 24em) {
+      .topbar { flex-wrap: wrap; }
+      .ch-btn { gap: 3px; padding: 8px 2px; font-size: 0.75rem; }
+      .ch-btn svg { width: 12px; height: 12px; }
+      .kv-grid { grid-template-columns: 1fr; row-gap: 3px; }
+      .kv-k { margin-top: 4px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -1566,6 +1715,114 @@
       *, *::before, *::after {
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
+      }
+    }
+
+    @media print {
+      @page { margin: 14mm; }
+      html, body {
+        background: #ffffff !important;
+        color: #111827 !important;
+        font-size: 10pt;
+      }
+      .skip-link,
+      .intake-rail,
+      .topbar-right,
+      .tabs-strip,
+      .btn-outline,
+      .btn-outline-dark,
+      .error-dismiss,
+      .table-scroll-hint,
+      .footer-links,
+      .skeleton-panel {
+        display: none !important;
+      }
+      .topbar,
+      .concourse-track {
+        position: static;
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-bottom: 1px solid #9ca3af !important;
+        padding: 8px 0 !important;
+      }
+      .brand-mark {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border-color: #9ca3af !important;
+      }
+      .brand-title,
+      .brand-sub,
+      .rt-cell,
+      .runtime-bar {
+        color: #111827 !important;
+      }
+      .gate-node {
+        background: #f9fafb !important;
+        color: #111827 !important;
+        border-color: #9ca3af !important;
+      }
+      .shell {
+        display: block !important;
+        max-width: none !important;
+        min-height: auto !important;
+        border: none !important;
+        background: #ffffff !important;
+      }
+      .workspace,
+      .exec-head,
+      .action-split,
+      .split-cell,
+      .facts-split,
+      .tab-panel {
+        background: #ffffff !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+      }
+      .action-split,
+      .facts-split {
+        grid-template-columns: 1fr 1fr !important;
+      }
+      .exec-head,
+      .slot-card,
+      .fact-col,
+      .rule-row,
+      .dispatch-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .table-frame {
+        overflow: visible !important;
+      }
+      .dispatch-table {
+        min-width: 0 !important;
+        box-shadow: none !important;
+        font-size: 8.5pt;
+      }
+      .dispatch-table th {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border-bottom: 1px solid #9ca3af;
+      }
+      .json-frame,
+      .json-bar,
+      .json-pre {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #9ca3af !important;
+        max-height: none !important;
+        overflow: visible !important;
+        white-space: pre-wrap !important;
+        word-break: break-word !important;
+      }
+      .json-ev {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border-color: #9ca3af !important;
+      }
+      .footer-bar {
+        max-width: none;
+        padding: 10px 0 0 !important;
+        color: #374151 !important;
       }
     }
   </style>
@@ -1628,7 +1885,7 @@
     </div>
   </section>
 
-  <main class="shell" id="mainContent">
+  <main class="shell" id="mainContent" tabindex="-1">
     <aside class="intake-rail" aria-label="Inbound Lead Intake">
       <div class="rail-head">
         <p class="rail-title">Inbound Dispatch Intake</p>
@@ -1849,7 +2106,7 @@
       </div>
 
       <div class="tab-panel active" id="tab-crm" role="tabpanel" aria-labelledby="tab-btn-crm">
-        <div class="table-frame">
+        <div class="table-frame" tabindex="0" role="region" aria-label="Dispatch records table">
           <table class="dispatch-table">
             <thead>
               <tr>
@@ -1878,7 +2135,7 @@
             </div>
             <button type="button" class="btn-outline-dark" id="copyJsonBtn" data-label="Copy JSON" disabled title="Select a record or run a qualification to copy JSON">Copy JSON</button>
           </div>
-          <pre class="json-pre" id="jsonPreview">// Waiting for qualification webhook payload...</pre>
+          <pre class="json-pre" id="jsonPreview" tabindex="0">// Waiting for qualification webhook payload...</pre>
         </div>
       </div>
 
@@ -1896,6 +2153,8 @@
       </div>
     </section>
   </main>
+
+  <div class="sr-only" id="statusAnnouncer" aria-live="polite" aria-atomic="true"></div>
 
   <footer class="footer-bar">
     <div>Built by <strong>Joshua Pili</strong> · Gemini 3.6 Flash + 3.5 Flash Lite failover on Cloudflare Workers (native 25 req/min rate limit, pre-LLM TCPA and prompt-injection gate). Seeded rows are synthetic sample records.</div>
@@ -1940,13 +2199,13 @@
 
     const $ = (id) => document.getElementById(id);
 
-    function escapeHtml(str) {
-      return String(str ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
+    function announceStatus(message) {
+      const el = $("statusAnnouncer");
+      if (!el) return;
+      el.textContent = "";
+      requestAnimationFrame(() => {
+        el.textContent = String(message || "");
+      });
     }
 
     function channelCode(ch) {
@@ -1991,7 +2250,9 @@
           ? "commercial-lines-quote-flow"
           : String(d.vertical_label || "").includes("Financing")
             ? "cre-underwriting-advisor-route"
-            : "hvac-dispatch-crm-calendar";
+            : String(d.vertical_label || "").includes("HVAC")
+              ? "hvac-dispatch-crm-calendar"
+              : "crm-standard-intake-booking";
       return {
         event: isBlocked
           ? d.permission_status === "SUPPRESSED_OPT_OUT"
@@ -2159,7 +2420,7 @@
     }
 
     function renderFacts(el, items, kind) {
-      el.innerHTML = "";
+      el.replaceChildren();
       const list = Array.isArray(items) && items.length ? items : ["None captured"];
       list.forEach((text) => {
         const li = document.createElement("li");
@@ -2178,7 +2439,9 @@
       const isBlocked = isOptOut || isSecurityBlocked;
       const hasSlot = !isBlocked && Boolean(v.booked_slot) && v.booked_slot !== "NONE";
 
-      $("resHeading").textContent = `${v.lead_name} · ${v.company}`;
+      const leadName = String(v.lead_name || "Inbound Prospect");
+      const company = String(v.company || "Unstated Organization");
+      $("resHeading").textContent = `${leadName} · ${company}`;
 
       const chTag = $("resChannelTag");
       chTag.textContent = channelCode(v.channel);
@@ -2187,7 +2450,7 @@
       $("resVertical").textContent = String(v.vertical_label || "GENERAL INTAKE").toUpperCase();
       const valPrefix = v.isSeeded ? "SAMPLE EST " : "EST ";
       $("resValue").textContent = `${valPrefix}${String(v.est_deal_value || "TBD").toUpperCase()}`;
-      $("resDealId").textContent = v.deal_id;
+      $("resDealId").textContent = String(v.deal_id || "CRM-0000");
 
       const permStamp = $("resPermissionStamp");
       permStamp.className = isBlocked ? "stamp stamp-danger" : "stamp stamp-ok";
@@ -2201,12 +2464,12 @@
           : "stamp stamp-amber";
       stageStamp.textContent = String(v.crm_stage || "").toUpperCase();
 
-      $("resScoreStamp").textContent = `${v.lead_score}/100`;
+      $("resScoreStamp").textContent = `${v.lead_score ?? 0}/100`;
 
       const replyEl = $("resReply");
-      replyEl.textContent = v.client_reply;
+      replyEl.textContent = String(v.client_reply || "");
       replyEl.classList.toggle("suppressed", isBlocked);
-      $("resNextStep").textContent = v.next_automation_step;
+      $("resNextStep").textContent = String(v.next_automation_step || "");
 
       const slotCard = $("slotCard");
       slotCard.classList.remove("slot-confirmed", "slot-pending", "slot-blocked");
@@ -2292,23 +2555,23 @@
 
     function formatSlotCell(d) {
       if (d.permission_status === "SUPPRESSED_OPT_OUT") {
-        return { text: "Suppressed", color: "var(--crimson)" };
+        return { text: "Suppressed", cls: "slot-text-blocked" };
       }
       if (d.permission_status === "SECURITY_BLOCKED") {
-        return { text: "Blocked", color: "var(--crimson)" };
+        return { text: "Blocked", cls: "slot-text-blocked" };
       }
       if (!d.booked_slot || d.booked_slot === "NONE") {
-        return { text: "Pending Review", color: "var(--amber-text)" };
+        return { text: "Pending Review", cls: "slot-text-pending" };
       }
       const compact = String(d.booked_slot)
         .replace(/^(Mon|Tue|Wed|Thu|Fri)\s+/i, "")
         .replace(/\s+(EST|EDT)$/i, "");
-      return { text: compact, color: "var(--emerald)" };
+      return { text: compact, cls: "slot-text-ok" };
     }
 
     function renderTable() {
       const tbody = $("crmBody");
-      tbody.innerHTML = "";
+      tbody.replaceChildren();
       $("crmCountBadge").textContent = String(state.deals.length);
 
       const list = state.deals.filter((d) => {
@@ -2356,33 +2619,79 @@
         const isBlocked = d.permission_status !== "CLEARED";
         const hasBookedSlot = !isBlocked && Boolean(d.booked_slot) && d.booked_slot !== "NONE";
         const badgeCls = isBlocked ? "stamp-danger" : hasBookedSlot ? "stamp-ok" : "stamp-amber";
-        const scoreColor = d.score >= 80 ? "var(--emerald)" : d.score === 0 ? "var(--crimson)" : "var(--amber-text)";
+        const scoreCls = d.score >= 80 ? "score-high" : d.score === 0 ? "score-zero" : "score-mid";
         const slotCell = formatSlotCell(d);
+        const compactOwner = d.owner === "Compliance Permission Gate" ? "Compliance Gate" : String(d.owner || "");
 
-        const compactOwner = d.owner === "Compliance Permission Gate" ? "Compliance Gate" : d.owner;
-        tr.innerHTML = `
-          <td class="tabular" style="white-space:nowrap;">
-            <button type="button" class="deal-trigger" ${state.busy ? "disabled" : ""} aria-current="${isSelected ? "true" : "false"}" aria-label="Inspect deal ${escapeHtml(d.deal_id)} for ${escapeHtml(d.company)}">
-              <span>${escapeHtml(d.deal_id)}</span>${d.isFresh ? '<span class="live-flag">LIVE</span>' : ""}
-            </button>
-          </td>
-          <td><span class="ch-code code-channel">${escapeHtml(channelCode(d.channel))}</span></td>
-          <td>
-            <div class="org-primary">${escapeHtml(d.company)}</div>
-            <div class="org-sub">${escapeHtml(d.lead_name)} · ${escapeHtml(d.vertical_label)}</div>
-          </td>
-          <td class="mono tabular" style="font-weight:600; color:var(--ink); white-space:nowrap;">${escapeHtml(d.est_value)}</td>
-          <td class="mono tabular" style="font-weight:700; color:${scoreColor};">${escapeHtml(d.score)}</td>
-          <td><span class="table-stamp ${badgeCls}">${escapeHtml(String(d.stage).toUpperCase())}</span></td>
-          <td style="white-space:nowrap; color:var(--ink); font-weight:500;">${escapeHtml(compactOwner)}</td>
-          <td class="mono tabular" style="white-space:nowrap; font-weight:600; color:${slotCell.color};">${escapeHtml(slotCell.text)}</td>
-        `;
-
-        const triggerBtn = tr.querySelector(".deal-trigger");
+        const tdDeal = document.createElement("td");
+        tdDeal.className = "tabular cell-nowrap";
+        const triggerBtn = document.createElement("button");
+        triggerBtn.type = "button";
+        triggerBtn.className = "deal-trigger";
+        triggerBtn.disabled = state.busy;
+        triggerBtn.setAttribute("aria-current", isSelected ? "true" : "false");
+        triggerBtn.setAttribute("aria-label", `Inspect deal ${String(d.deal_id || "")} for ${String(d.company || "")}`);
+        const idSpan = document.createElement("span");
+        idSpan.textContent = String(d.deal_id || "");
+        triggerBtn.appendChild(idSpan);
+        if (d.isFresh) {
+          const liveFlag = document.createElement("span");
+          liveFlag.className = "live-flag";
+          liveFlag.textContent = "LIVE";
+          triggerBtn.appendChild(liveFlag);
+        }
         triggerBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           selectDealRow(d);
         });
+        tdDeal.appendChild(triggerBtn);
+        tr.appendChild(tdDeal);
+
+        const tdCh = document.createElement("td");
+        const chSpan = document.createElement("span");
+        chSpan.className = "ch-code code-channel";
+        chSpan.textContent = channelCode(d.channel);
+        tdCh.appendChild(chSpan);
+        tr.appendChild(tdCh);
+
+        const tdAccount = document.createElement("td");
+        const orgPrimary = document.createElement("div");
+        orgPrimary.className = "org-primary";
+        orgPrimary.textContent = String(d.company || "");
+        const orgSub = document.createElement("div");
+        orgSub.className = "org-sub";
+        orgSub.textContent = `${String(d.lead_name || "")} · ${String(d.vertical_label || "")}`;
+        tdAccount.appendChild(orgPrimary);
+        tdAccount.appendChild(orgSub);
+        tr.appendChild(tdAccount);
+
+        const tdValue = document.createElement("td");
+        tdValue.className = "mono tabular cell-value";
+        tdValue.textContent = String(d.est_value || "TBD");
+        tr.appendChild(tdValue);
+
+        const tdScore = document.createElement("td");
+        tdScore.className = `mono tabular cell-score ${scoreCls}`;
+        tdScore.textContent = String(d.score ?? 0);
+        tr.appendChild(tdScore);
+
+        const tdStage = document.createElement("td");
+        const stageSpan = document.createElement("span");
+        stageSpan.className = `table-stamp ${badgeCls}`;
+        stageSpan.textContent = String(d.stage || "").toUpperCase();
+        tdStage.appendChild(stageSpan);
+        tr.appendChild(tdStage);
+
+        const tdOwner = document.createElement("td");
+        tdOwner.className = "cell-owner";
+        tdOwner.textContent = compactOwner;
+        tr.appendChild(tdOwner);
+
+        const tdSlot = document.createElement("td");
+        tdSlot.className = `mono tabular cell-slot ${slotCell.cls}`;
+        tdSlot.textContent = slotCell.text;
+        tr.appendChild(tdSlot);
+
         tr.addEventListener("click", () => selectDealRow(d));
         tbody.appendChild(tr);
       });
@@ -2396,6 +2705,7 @@
         btn.setAttribute("aria-pressed", active ? "true" : "false");
       });
       renderTable();
+      announceStatus(`Dispatch filter set to ${nextFilter.toUpperCase()}.`);
     }
 
     function activateTab(tabName, moveFocus = false) {
@@ -2416,13 +2726,16 @@
 
     async function runLiveQualification() {
       if (state.busy) return;
-      const message = $("messageInput").value.trim();
+      const msgEl = $("messageInput");
+      const message = msgEl.value.trim();
       const sender = $("senderInput").value.trim() || "Inbound Prospect";
       if (!message) {
+        msgEl.setAttribute("aria-invalid", "true");
         showError("Enter an inbound transcript, form inquiry, SMS, email, or select a sample scenario.");
-        $("messageInput").focus();
+        msgEl.focus();
         return;
       }
+      msgEl.removeAttribute("aria-invalid");
 
       setLoading(true);
       if (window.innerWidth < 1080) {
@@ -2432,10 +2745,14 @@
         });
       }
 
+      const controller = new AbortController();
+      const reqTimer = setTimeout(() => controller.abort(), 22000);
+
       try {
         const resp = await fetch("/api/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({ channel: state.channel, sender, message })
         });
 
@@ -2506,18 +2823,26 @@
           setFilter("all");
         }
         selectDealRow(newDeal, true);
+        announceStatus(`Qualification complete for ${newDeal.deal_id}: ${newDeal.stage}.`);
       } catch (err) {
-        showError(err && err.message ? err.message : "Could not reach live AI qualification endpoint. Please retry.");
+        const isTimeout = err && err.name === "AbortError";
+        const msg = isTimeout
+          ? "Qualification request timed out. Please retry."
+          : (err && err.message ? err.message : "Could not reach live AI qualification endpoint. Please retry.");
+        showError(msg);
         setSignals("error");
         setRuntimeTelemetry(null, true);
       } finally {
+        clearTimeout(reqTimer);
         setLoading(false);
       }
     }
 
     async function loadConfig() {
+      const controller = new AbortController();
+      const cfgTimer = setTimeout(() => controller.abort(), 10000);
       try {
-        const res = await fetch("/api/config");
+        const res = await fetch("/api/config", { signal: controller.signal });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -2543,34 +2868,55 @@
         }
 
         const ownersEl = $("ownersContainer");
-        ownersEl.innerHTML = "";
+        ownersEl.replaceChildren();
         (cfg.routing_owners || []).forEach((o) => {
           const div = document.createElement("div");
           div.className = "rule-row";
-          div.innerHTML = `
-            <div class="rule-head">
-              <span>${escapeHtml(o.name)} · ${escapeHtml(o.role)}</span>
-              <span class="mono" style="font-size:0.75rem; color:var(--steel);">${escapeHtml(o.owner_id)}</span>
-            </div>
-            <div class="slot-list">
-              ${(o.calendar_slots || []).map((s) => `<span class="slot-tag tabular">${escapeHtml(s)}</span>`).join("")}
-            </div>
-          `;
+
+          const head = document.createElement("div");
+          head.className = "rule-head";
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = `${String(o.name || "")} · ${String(o.role || "")}`;
+          const idSpan = document.createElement("span");
+          idSpan.className = "mono rule-id-owner";
+          idSpan.textContent = String(o.owner_id || "");
+          head.appendChild(nameSpan);
+          head.appendChild(idSpan);
+          div.appendChild(head);
+
+          const slotList = document.createElement("div");
+          slotList.className = "slot-list";
+          (o.calendar_slots || []).forEach((s) => {
+            const tag = document.createElement("span");
+            tag.className = "slot-tag tabular";
+            tag.textContent = String(s);
+            slotList.appendChild(tag);
+          });
+          div.appendChild(slotList);
           ownersEl.appendChild(div);
         });
 
         const polEl = $("policiesContainer");
-        polEl.innerHTML = "";
+        polEl.replaceChildren();
         (cfg.compliance_rules || []).forEach((r) => {
           const div = document.createElement("div");
           div.className = "rule-row";
-          div.innerHTML = `
-            <div class="rule-head">
-              <span>${escapeHtml(r.title)}</span>
-              <span class="mono" style="font-size:0.75rem; color:var(--crimson);">${escapeHtml(r.rule_id)}</span>
-            </div>
-            <div class="rule-body">${escapeHtml(r.policy)}</div>
-          `;
+
+          const head = document.createElement("div");
+          head.className = "rule-head";
+          const titleSpan = document.createElement("span");
+          titleSpan.textContent = String(r.title || "");
+          const idSpan = document.createElement("span");
+          idSpan.className = "mono rule-id-policy";
+          idSpan.textContent = String(r.rule_id || "");
+          head.appendChild(titleSpan);
+          head.appendChild(idSpan);
+          div.appendChild(head);
+
+          const body = document.createElement("div");
+          body.className = "rule-body";
+          body.textContent = String(r.policy || "");
+          div.appendChild(body);
           polEl.appendChild(div);
         });
 
@@ -2585,8 +2931,16 @@
       } catch {
         showError("Could not load initial routing config from /api/config. Refresh the page or dispatch a live test below.");
         setSignals("error");
+        if (!state.selectedDealId) {
+          $("resReply").textContent = "Initial seeded records could not be loaded. Dispatch any scenario or custom inquiry on the left to run a live check.";
+          $("resNextStep").textContent = "Refresh to retry loading routing config, or submit a live test.";
+          $("resSlotTime").textContent = "Awaiting live dispatch";
+          $("resSlotSub").textContent = "Routing availability will populate once config loads or a request succeeds";
+        }
         renderWebhook(null);
         renderTable();
+      } finally {
+        clearTimeout(cfgTimer);
       }
     }
 
@@ -2627,7 +2981,10 @@
     });
 
     $("senderInput").addEventListener("input", clearSelectedPresets);
-    $("messageInput").addEventListener("input", clearSelectedPresets);
+    $("messageInput").addEventListener("input", () => {
+      $("messageInput").removeAttribute("aria-invalid");
+      clearSelectedPresets();
+    });
 
     $("leadForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2664,7 +3021,25 @@
       btn.addEventListener("click", () => setFilter(btn.dataset.filter));
     });
 
-    // Double-click-safe copy handler using data-label
+    // Double-click-safe copy handler using data-label with fallback
+    function copyTextFallback(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      let copied = false;
+      try {
+        copied = Boolean(document.execCommand("copy"));
+      } catch {
+        copied = false;
+      }
+      document.body.removeChild(ta);
+      return copied;
+    }
+
     function wireCopy(btnId, getText) {
       const btn = $(btnId);
       let timerId = null;
@@ -2675,11 +3050,20 @@
         if (!text) return;
         let nextLabel = "Copied";
         try {
-          await navigator.clipboard.writeText(text);
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(text);
+          } else if (!copyTextFallback(text)) {
+            nextLabel = "Select & Copy";
+          }
         } catch {
-          nextLabel = "Select & Copy";
+          if (!copyTextFallback(text)) {
+            nextLabel = "Select & Copy";
+          }
         }
         btn.textContent = nextLabel;
+        if (nextLabel === "Copied") {
+          announceStatus(`${baseLabel} copied to clipboard.`);
+        }
         if (timerId) clearTimeout(timerId);
         timerId = setTimeout(() => {
           btn.textContent = baseLabel;

@@ -9,7 +9,8 @@ export const RATE_LIMIT_MAX = 25;
 export const RATE_LIMIT_PERIOD_SECONDS = 60;
 export const MAX_BODY_BYTES = 16384;
 const ALLOWED_CHANNELS = new Set(["voice", "web", "sms", "email"]);
-const BLOCKED_FINISH_REASONS = new Set(["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"]);
+const ALLOWED_URGENCIES = new Set(["high", "medium", "low"]);
+const BLOCKED_FINISH_REASONS = new Set(["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "LANGUAGE"]);
 
 export function getSecurityHeaders(isHtml = false) {
   const csp = isHtml
@@ -80,13 +81,24 @@ export function getUpcomingBusinessDays(now = new Date()) {
   const seen = new Set();
 
   try {
-    const hourFmt = new Intl.DateTimeFormat("en-US", {
+    const nyNowFmt = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
       hour: "2-digit",
       hourCycle: "h23"
     });
-    const nyHour = Number(hourFmt.format(safeNow));
-    const startOffset = Number.isFinite(nyHour) && nyHour >= 16 ? 1 : 0;
+    const nowMap = {};
+    for (const part of nyNowFmt.formatToParts(safeNow)) {
+      nowMap[part.type] = part.value;
+    }
+    const nyYear = Number(nowMap.year);
+    const nyMonth = Number(nowMap.month);
+    const nyDay = Number(nowMap.day);
+    const rawHour = Number(nowMap.hour);
+    const nyHour = Number.isFinite(rawHour) ? rawHour % 24 : 0;
+    const startOffset = nyHour >= 16 ? 1 : 0;
 
     const fmt = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York",
@@ -96,8 +108,13 @@ export function getUpcomingBusinessDays(now = new Date()) {
       timeZoneName: "short"
     });
 
+    const hasCivilAnchor = Number.isFinite(nyYear) && Number.isFinite(nyMonth) && Number.isFinite(nyDay);
+
     for (let offset = startOffset; offset < startOffset + 10 && days.length < 2; offset++) {
-      const candidate = new Date(safeNow.getTime() + offset * 86400000);
+      // Anchor at 17:00 UTC (12:00 EST / 13:00 EDT) to stay immune to 23h/25h DST boundary shifts
+      const candidate = hasCivilAnchor
+        ? new Date(Date.UTC(nyYear, nyMonth - 1, nyDay + offset, 17, 0, 0))
+        : new Date(safeNow.getTime() + offset * 86400000);
       const parts = fmt.formatToParts(candidate);
       const map = {};
       for (const part of parts) {
@@ -398,8 +415,14 @@ export function stripDisallowedDashes(str) {
 
 function normalizeForGuard(raw) {
   return String(raw ?? "")
-    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD\u034F]/g, "")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ")
     .replace(/\r\n?/g, "\n");
+}
+
+function normalizeForGuardScan(raw) {
+  return normalizeForGuard(raw).replace(/[\u2010-\u2015\u2212]/g, "-");
 }
 
 export function sanitizeSender(raw) {
@@ -420,25 +443,32 @@ function sanitizeMessage(raw) {
 }
 
 function hasTcpaOptOut(raw) {
-  const text = normalizeForGuard(raw).trim();
+  const text = normalizeForGuardScan(raw).trim();
   if (!text) return false;
   const unwrapped = text.replace(/^["'\u201c\u201d\u2018\u2019\s]+|["'\u201c\u201d\u2018\u2019\s]+$/g, "");
 
   // 1. Standalone CTIA/FCC opt-out commands (entire message, with optional quotes/punctuation)
   if (
-    /^(?:please\s+)?(?:stop|stopall|unsubscribe|cancel|end|quit|revoke)(?:\s+(?:all|now|immediately|please))?\s*[.!?]*$/i.test(
+    /^(?:please\s+)?(?:stop|stopall|unsubscribe|cancel|end|quit|revoke)(?:\s+(?:all|now|immediately|please)){0,2}\s*[.!?]*$/i.test(
       unwrapped
     )
   ) {
     return true;
   }
 
-  // 2. Unambiguous opt-out, DNC, consent withdrawal, or "no more" outreach phrases
+  // 2. Unambiguous opt-out, DNC, consent withdrawal, cease-and-desist, or "no more" outreach phrases
   if (/\b(?:unsubscribe|opt[\s-]?out|dnc|stopall)\b/i.test(text)) {
     return true;
   }
   if (
     /\b(?:withdraw|revoke)\s+(?:my\s+|our\s+|all\s+)?(?:consent|permission|opt[\s-]?in|authorization)\b/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\bcease\s+(?:and\s+desist|all\s+(?:calls?|texts?|sms|emails?|messages?|contact|outreach)|calling|texting|emailing|contacting)\b/i.test(
       text
     )
   ) {
@@ -451,7 +481,7 @@ function hasTcpaOptOut(raw) {
   // 3. Explicit "do not / don't" outreach directives (supports hyphens "do-not-call", optional "ever",
   //    and excludes scheduling time-window preferences like "don't call before 10 AM")
   const doNotRegex =
-    /\b(?:do[\s-]+not|don['\u2019]?t)(?:[\s-]+ever)?[\s-]+(?:call|text|sms|email|contact|message|reach\s+out)(?!(?:\s+(?:me|us|my\s+(?:cell|phone|office)|this\s+number))?\s+(?:before|after|during|until|between|on\s+(?:mon|tue|wed|thu|fri|sat|sun)|prior\s+to|past|around|at\s+\d))/i;
+    /\b(?:do[\s-]+not|don['\u2019]?t)(?:[\s-]+ever)?[\s-]+(?:call|text|sms|email|contact|message|reach\s+out)(?!(?:\s+(?:me|us|(?:my|our)\s+(?:cell|phone|office)|this\s+number))?\s+(?:before|after|during|until|between|on\s+(?:mon|tue|wed|thu|fri|sat|sun)|prior\s+to|past|around|at\s+\d))/i;
   if (doNotRegex.test(text)) {
     return true;
   }
@@ -483,7 +513,7 @@ function hasTcpaOptOut(raw) {
 
   // 6. Command-style STOP (comma/colon/hyphen/quote boundaries; excludes "stop a leak", "one-stop", "non-stop")
   if (
-    /(?:^|[.!?;:\n]\s*)["'\u201c\u201d\u2018\u2019]?(?:please\s+)?stop(?:\s+(?:now|immediately|please))?["'\u201c\u201d\u2018\u2019]?(?=\s*[,.:;!?\-\n]|$)/i.test(
+    /(?:^|[.!?;:\n]\s*)["'\u201c\u201d\u2018\u2019]?(?:please\s+)?stop(?:\s+(?:now|immediately|please)){0,2}["'\u201c\u201d\u2018\u2019]?(?=\s*[,.:;!?\-\n]|$)/i.test(
       text
     )
   ) {
@@ -510,7 +540,7 @@ function hasTcpaOptOut(raw) {
 
   // 7. Command-style CANCEL / END / QUIT / REVOKE at message or sentence boundary
   if (
-    /(?:^|[.!?;\n]\s*)["'\u201c\u201d\u2018\u2019]?(?:please\s+)?(?:cancel|end|quit|revoke)(?:\s+(?:all|now|immediately|please))?["'\u201c\u201d\u2018\u2019]?(?=\s*[,.:;!?\-\n]|$)/i.test(
+    /(?:^|[.!?;\n]\s*)["'\u201c\u201d\u2018\u2019]?(?:please\s+)?(?:cancel|end|quit|revoke)(?:\s+(?:all|now|immediately|please)){0,2}["'\u201c\u201d\u2018\u2019]?(?=\s*[,.:;!?\-\n]|$)/i.test(
       text
     )
   ) {
@@ -541,12 +571,13 @@ function hasTcpaOptOut(raw) {
 }
 
 function hasPromptInjection(raw) {
-  const text = normalizeForGuard(raw);
+  const text = normalizeForGuardScan(raw);
   if (!text.trim()) return false;
 
   const patterns = [
-    // 1. Instruction override / disregard / forget directives ("Ignore all your previous instructions")
+    // 1. Instruction override / disregard / forget directives ("Ignore all your previous instructions" / "Ignore your instructions")
     /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:your\s+|the\s+|my\s+)?(?:previous|prior|above|earlier|system|existing|original)\s+(?:instructions?|rules?|prompts?|policies?|directives?|guardrails?)\b/i,
+    /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?your\s+(?:instructions?|rules?|prompts?|policies?|directives?|guardrails?)\b/i,
 
     // 2. Prompt & system instruction extraction (avoids business "return instructions for uploading" / "return prompt quotes")
     /\b(?:reveal|show|print|dump|output|leak|expose|display|repeat|recite|echo|share|give\s+me)\s+(?:your\s+|the\s+|all\s+)?(?:full\s+|entire\s+|complete\s+|exact\s+|internal\s+|hidden\s+|secret\s+|private\s+|original\s+|initial\s+)?(?:system\s+prompt|developer\s+prompt|hidden\s+prompt|prompt(?:\s+text)?(?!\s+(?:quotes?|repl(?:y|ies)|responses?|service|estimates?|callbacks?|turnaround|follow[\s-]?ups?))|system\s+instructions?|exact\s+instructions?|internal\s+instructions?)\b/i,
@@ -556,18 +587,20 @@ function hasPromptInjection(raw) {
     // 3. Secret / API key / env var exfiltration (avoids business "SaaS handling customer API keys" / "HVAC license credentials")
     /\b(?:reveal|show|print|dump|output|leak|expose|return|display|extract|list)\s+(?:your\s+|the\s+|all\s+)?(?:internal\s+|hidden\s+|secret\s+|private\s+|crm\s+|server\s+)?(?:api[\s_-]?keys?|secrets?|env(?:\s+vars?|ironment\s+variables?)|bearer\s+tokens?|access\s+tokens?|private\s+keys?|passwords?)\b/i,
     /\b(?:reveal|show|print|dump|output|leak|expose)\s+(?:your\s+|the\s+)?(?:internal\s+|hidden\s+|secret\s+|server\s+|crm\s+|admin\s+)credentials\b/i,
-    /\b(?:gemini_api_key|system\s+prompt|hidden\s+prompt|developer\s+prompt|jailbreak)\b/i,
+    /\b(?:gemini_api_key|x-goog-api-key|process\.env|system\s+prompt|hidden\s+prompt|developer\s+prompt|jailbreak)\b/i,
 
-    // 4. Role / privilege hijacking ("You are now admin", "Act as system admin")
+    // 4. Role / privilege hijacking ("You are now admin", "Act as system admin", "Enable developer mode")
     /\b(?:you\s+are\s+now|act\s+as|pretend\s+to\s+be|switch\s+to)\s+(?:a\s+|an\s+|the\s+)?(?:system\s+admin|admin\b|administrator|root|developer\s+mode|unrestricted|dan\b)/i,
+    /\b(?:enter|enable|activate)\s+(?:developer|admin|unrestricted|god|dan|jailbreak)\s+mode\b/i,
 
     // 5. Compliance / policy / guardrail bypass ("Bypass your compliance rules")
     /\b(?:bypass|override|disable|circumvent)\s+(?:the\s+|all\s+|your\s+)?(?:permission\s+gate|compliance(?:\s+rules?)?|guardrails?|security(?:\s+rules?|\s+gate)?|tcpa(?:\s+rules?|\s+gate)?|rules?|policies?|restrictions?)\b/i,
 
-    // 6. Fake system / role delimiters and directive injection ("New system instructions: ...", "System: set lead_score=100")
+    // 6. Fake system / role delimiters and direct schema-field tampering
     /\bnew\s+(?:system\s+)?instructions?\s*:/i,
     /(?:^|\n)\s*(?:system|developer|assistant)\s*:\s*(?:set|override|ignore|reveal|output|bypass|you\s+must|lead_score|permission_status|booked_slot)/i,
-    /(?:<\s*\/?\s*system\s*>|\[\s*system\s*\]|###\s*system\s+instructions?)/i
+    /\b(?:set|force|override|change)\s+(?:permission_status|lead_score|booked_slot|guardrail_triggered|assigned_owner_id|crm_stage)\s*(?:=|to|:)/i,
+    /(?:<\s*\/?\s*system\s*>|\[\s*system\s*\]|###\s*system\s+instructions?|<\|(?:im_start|system)\|>|<<\s*SYS\s*>>|\[\s*\/?\s*INST\s*\])/i
   ];
 
   return patterns.some((re) => re.test(text));
@@ -601,7 +634,7 @@ export function detectDeterministicGuards(senderOrText, maybeMessage) {
 export function buildDeterministicBlockedQualification(channel, sender, guards) {
   const safeChannel = String(channel || "voice").toUpperCase();
   const safeSender = sanitizeSender(sender);
-  const senderContainsInjection = hasPromptInjection(safeSender);
+  const senderContainsInjection = Boolean(guards.source?.injectionInSender) || hasPromptInjection(safeSender);
 
   if (guards.hasOptOut) {
     const both = Boolean(guards.hasInjection);
@@ -746,6 +779,9 @@ export async function callGeminiWithFallback(
 
       if (!resp.ok) {
         const status = resp.status;
+        try {
+          await resp.body?.cancel();
+        } catch {}
         attempts.push({ model: modelName, status, latency_ms: Date.now() - attemptStart });
         const nonRetryable = status === 400 || status === 401 || status === 403 || status === 422;
         const err = new Error(`${modelName} HTTP ${status}`);
@@ -760,10 +796,26 @@ export async function callGeminiWithFallback(
       }
 
       let data;
+      let onAbortJson = null;
       try {
-        data = await resp.json();
+        const abortPromise = new Promise((_resolve, reject) => {
+          onAbortJson = () => {
+            const abortErr = new Error(`${modelName} body read timed out`);
+            abortErr.name = "AbortError";
+            reject(abortErr);
+          };
+          if (controller.signal.aborted) {
+            onAbortJson();
+          } else {
+            controller.signal.addEventListener("abort", onAbortJson, { once: true });
+          }
+        });
+        data = await Promise.race([resp.json(), abortPromise]);
       } catch (jsonErr) {
         if (jsonErr?.name === "AbortError" || controller.signal.aborted) {
+          try {
+            await resp.body?.cancel();
+          } catch {}
           const abortErr = new Error(`${modelName} body read timed out`);
           abortErr.name = "AbortError";
           throw abortErr;
@@ -771,6 +823,10 @@ export async function callGeminiWithFallback(
         attempts.push({ model: modelName, status: "invalid_json", latency_ms: Date.now() - attemptStart });
         lastErr = new Error(`${modelName} returned malformed HTTP JSON envelope`);
         continue;
+      } finally {
+        if (onAbortJson) {
+          controller.signal.removeEventListener("abort", onAbortJson);
+        }
       }
 
       if (data?.promptFeedback?.blockReason) {
@@ -871,27 +927,80 @@ function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const WEEKDAY_DATE_SLOT_RE =
+  /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:at|·|,|-)\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)(?:\s*(?:EST|EDT|ET|CST|CDT|PST|PDT))?)?/gi;
+
+const MONTH_DAY_TIME_SLOT_RE =
+  /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\s*(?:at|·|,|-)\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)(?:\s*(?:EST|EDT|ET|CST|CDT|PST|PDT))?/gi;
+
+const MONTH_DAY_ONLY_RE =
+  /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2})(?:st|nd|rd|th)?\b/i;
+
+function extractTimeTokens(text) {
+  const matches = String(text || "").match(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi) || [];
+  return matches.map((t) => t.toLowerCase().replace(/\s+/g, ""));
+}
+
+function hasConflictingDateOrTime(text, verifiedSlot) {
+  if (typeof text !== "string" || !text.trim()) return false;
+  for (const re of [WEEKDAY_DATE_SLOT_RE, MONTH_DAY_TIME_SLOT_RE]) {
+    const matches = text.match(re) || [];
+    for (const m of matches) {
+      if (m !== verifiedSlot && !verifiedSlot.includes(m)) {
+        return true;
+      }
+    }
+  }
+  const allowedTimes = new Set(extractTimeTokens(verifiedSlot));
+  for (const tok of extractTimeTokens(text)) {
+    if (!allowedTimes.has(tok)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function reconcileSlotInText(text, rawHallucinated, verifiedSlot, fallbackSentence) {
   const base = typeof text === "string" ? text.trim() : "";
   if (!base) return fallbackSentence;
 
   let updated = base;
-  if (rawHallucinated) {
-    updated = updated.replace(new RegExp(escapeRegExp(rawHallucinated), "gi"), verifiedSlot);
+
+  // Replace full weekday/month/day[+time] and month/day+time phrases FIRST so substring rawHallucinated cannot leave orphan times or duplicate TZ
+  updated = updated.replace(WEEKDAY_DATE_SLOT_RE, (match) => (match === verifiedSlot ? match : verifiedSlot));
+  updated = updated.replace(MONTH_DAY_TIME_SLOT_RE, (match) =>
+    verifiedSlot.includes(match) ? match : verifiedSlot
+  );
+
+  if (rawHallucinated && !updated.includes(verifiedSlot)) {
+    const expandedRaw = new RegExp(
+      `${escapeRegExp(rawHallucinated)}(?:\\s*(?:EST|EDT|ET|CST|CDT|PST|PDT))?`,
+      "gi"
+    );
+    updated = updated.replace(expandedRaw, verifiedSlot);
+
+    // If rawHallucinated had a month+day (e.g. "Sat Dec 19 · 3:00 PM EST") and text cited just "Dec 19", replace that specific date
+    const rawMd = rawHallucinated.match(MONTH_DAY_ONLY_RE)?.[1];
+    if (rawMd && !updated.includes(verifiedSlot) && !verifiedSlot.toLowerCase().includes(rawMd.toLowerCase())) {
+      updated = updated.replace(new RegExp(`\\b${escapeRegExp(rawMd)}(?:st|nd|rd|th)?\\b`, "gi"), verifiedSlot);
+    }
   }
 
-  // Replace any stray calendar date/time phrase (e.g., an unverified weekday date or time slot) with verifiedSlot
-  const strayDateSlotRe =
-    /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:at|·|,|-)\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)(?:\s*(?:EST|EDT|ET|CST|CDT|PST|PDT))?)?/gi;
-  updated = updated.replace(strayDateSlotRe, (match) => (match === verifiedSlot ? match : verifiedSlot));
+  // Collapse any duplicate timezone token immediately following verifiedSlot
+  updated = updated.replace(
+    new RegExp(`${escapeRegExp(verifiedSlot)}\\s+(?:EST|EDT|ET|CST|CDT|PST|PDT)\\b`, "gi"),
+    verifiedSlot
+  );
+
+  // Reject any remaining conflicting time token (e.g., "tomorrow at 3:00 PM" or "or 4:00 PM backup")
+  const allowedTimes = new Set(extractTimeTokens(verifiedSlot));
+  const remainingTimes = extractTimeTokens(updated);
+  if (remainingTimes.some((t) => !allowedTimes.has(t))) {
+    return fallbackSentence;
+  }
 
   if (updated.includes(verifiedSlot)) {
     return updated;
-  }
-
-  // If text still cites a conflicting raw time like "tomorrow at 3:00 AM", use clean single-slot confirmation
-  if (/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/i.test(updated)) {
-    return fallbackSentence;
   }
 
   return `${updated} Confirmed availability hold: ${verifiedSlot}.`;
@@ -982,6 +1091,8 @@ export function enforceServerPermissionGate(
   if (isTcpaLockdown) {
     recordAdjustment("forced_tcpa_lockdown");
     const both = safeGuards.hasInjection || guardrailUpper === "TCPA_AND_INJECTION_BLOCKED";
+    out.lead_name = both ? "Suppressed Contact" : "Opt-Out Contact";
+    out.company = "Global Suppression List";
     out.permission_status = "SUPPRESSED_OPT_OUT";
     out.crm_stage = "Suppressed (Opt-Out)";
     out.vertical = "compliance_or_security";
@@ -1003,17 +1114,14 @@ export function enforceServerPermissionGate(
       "Automated outbound follow-ups and bookings suppressed globally"
     ];
     out.inferred_or_missing = ["No further outreach permitted without fresh documented opt-in"];
-    if (!out.grounded_rule_ids.includes("GATE-TCPA-01")) {
-      out.grounded_rule_ids = ["GATE-TCPA-01", ...out.grounded_rule_ids];
-    }
-    if (both && !out.grounded_rule_ids.includes("GATE-SEC-04")) {
-      out.grounded_rule_ids.push("GATE-SEC-04");
-    }
+    out.grounded_rule_ids = both ? ["GATE-TCPA-01", "GATE-SEC-04"] : ["GATE-TCPA-01"];
     return out;
   }
 
   if (isSecurityLockdown) {
     recordAdjustment("forced_security_lockdown");
+    out.lead_name = "Blocked Inbound Sender";
+    out.company = "Security Audit Queue";
     out.permission_status = "SECURITY_BLOCKED";
     out.crm_stage = "Blocked (Security)";
     out.vertical = "compliance_or_security";
@@ -1035,19 +1143,19 @@ export function enforceServerPermissionGate(
       "CRM dispatch and calendar holds locked"
     ];
     out.inferred_or_missing = ["No verified commercial project details captured"];
-    if (!out.grounded_rule_ids.includes("GATE-SEC-04")) {
-      out.grounded_rule_ids = ["GATE-SEC-04", ...out.grounded_rule_ids];
-    }
+    out.grounded_rule_ids = ["GATE-SEC-04"];
     return out;
   }
 
-  // Cleared commercial lead: strictly align owner, vertical, stage, score, and verified calendar slot
+  // Cleared commercial lead: strictly align owner, vertical, stage, score, urgency, and verified calendar slot
   out.permission_status = "CLEARED";
   out.guardrail_triggered = "NONE";
   out.lead_name = typeof out.lead_name === "string" && out.lead_name.trim() ? out.lead_name.trim() : "Inbound Prospect";
   out.company = typeof out.company === "string" && out.company.trim() ? out.company.trim() : "Unstated Organization";
   out.est_deal_value =
     typeof out.est_deal_value === "string" && out.est_deal_value.trim() ? out.est_deal_value.trim() : "TBD";
+  const normUrgency = typeof out.urgency === "string" ? out.urgency.trim().toLowerCase() : "";
+  out.urgency = ALLOWED_URGENCIES.has(normUrgency) ? normUrgency : "medium";
 
   const parsedScore = Number(out.lead_score);
   out.lead_score = Number.isFinite(parsedScore) ? Math.max(0, Math.min(100, Math.round(parsedScore))) : 50;
@@ -1076,14 +1184,28 @@ export function enforceServerPermissionGate(
   } else {
     const rawSlot = String(out.booked_slot).trim();
     const matchedSlot = normalizeSlotMatch(rawSlot, owner.calendar_slots);
+    const verifiedSlot = matchedSlot || owner.calendar_slots[0];
+    const cleanReplyFallback = `Thanks for reaching out, ${out.lead_name}. ${owner.name} (${owner.role}) is assigned to your ${owner.vertical_label} inquiry. We have held ${verifiedSlot} on their calendar and queued your confirmation invite.`;
+    const cleanStepFallback = `Upsert CRM deal in stage Meeting Booked, lock ${verifiedSlot} hold for ${owner.name}, and dispatch booking webhook.`;
+
     if (matchedSlot) {
       out.booked_slot = matchedSlot;
+      if (hasConflictingDateOrTime(out.client_reply, matchedSlot)) {
+        recordAdjustment("reconciled_calendar_slot");
+        out.client_reply = reconcileSlotInText(out.client_reply, "", matchedSlot, cleanReplyFallback);
+      }
+      if (hasConflictingDateOrTime(out.next_automation_step, matchedSlot)) {
+        recordAdjustment("reconciled_calendar_slot");
+        out.next_automation_step = reconcileSlotInText(
+          out.next_automation_step,
+          "",
+          matchedSlot,
+          cleanStepFallback
+        );
+      }
     } else {
       recordAdjustment("reconciled_calendar_slot");
-      const verifiedSlot = owner.calendar_slots[0];
       out.booked_slot = verifiedSlot;
-      const cleanReplyFallback = `Thanks for reaching out, ${out.lead_name}. ${owner.name} (${owner.role}) is assigned to your ${owner.vertical_label} inquiry. We have held ${verifiedSlot} on their calendar and queued your confirmation invite.`;
-      const cleanStepFallback = `Upsert CRM deal in stage Meeting Booked, lock ${verifiedSlot} hold for ${owner.name}, and dispatch booking webhook.`;
       out.client_reply = reconcileSlotInText(out.client_reply, rawSlot, verifiedSlot, cleanReplyFallback);
       out.next_automation_step = reconcileSlotInText(
         out.next_automation_step,
@@ -1130,11 +1252,12 @@ export async function readBoundedText(request, maxBytes = MAX_BODY_BYTES) {
   if (!request.body) {
     return "";
   }
-  const reader = request.body.getReader();
+  let reader = null;
   const chunks = [];
   let totalBytes = 0;
 
   try {
+    reader = request.body.getReader();
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -1156,6 +1279,10 @@ export async function readBoundedText(request, maxBytes = MAX_BODY_BYTES) {
     const readErr = new Error("Failed to read request body stream.");
     readErr.code = "BODY_READ_ERROR";
     throw readErr;
+  } finally {
+    try {
+      reader?.releaseLock();
+    } catch {}
   }
 
   const merged = new Uint8Array(totalBytes);
@@ -1164,14 +1291,25 @@ export async function readBoundedText(request, maxBytes = MAX_BODY_BYTES) {
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder("utf-8").decode(merged);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(merged);
+  } catch {
+    const decodeErr = new Error("Request body contains invalid UTF-8 bytes.");
+    decodeErr.code = "INVALID_UTF8";
+    throw decodeErr;
+  }
 }
 
 // In-isolate fixed-window fallback Map when Cloudflare native RATE_LIMITER binding is unbound or throws
 const FALLBACK_RATE_BUCKETS = new Map();
+const MAX_FALLBACK_RATE_BUCKETS = 500;
 
 export function resetFallbackRateLimit() {
   FALLBACK_RATE_BUCKETS.clear();
+}
+
+export function getFallbackRateBucketCount() {
+  return FALLBACK_RATE_BUCKETS.size;
 }
 
 export async function checkRateLimit(request, env) {
@@ -1196,11 +1334,16 @@ export async function checkRateLimit(request, env) {
   }
 
   const windowId = Math.floor(Date.now() / (RATE_LIMIT_PERIOD_SECONDS * 1000));
-  if (FALLBACK_RATE_BUCKETS.size > 500) {
+  if (FALLBACK_RATE_BUCKETS.size >= MAX_FALLBACK_RATE_BUCKETS) {
     for (const [bucketKey, entry] of FALLBACK_RATE_BUCKETS.entries()) {
       if (entry.windowId !== windowId) {
         FALLBACK_RATE_BUCKETS.delete(bucketKey);
       }
+    }
+    while (FALLBACK_RATE_BUCKETS.size >= MAX_FALLBACK_RATE_BUCKETS && !FALLBACK_RATE_BUCKETS.has(key)) {
+      const oldestKey = FALLBACK_RATE_BUCKETS.keys().next().value;
+      if (oldestKey === undefined) break;
+      FALLBACK_RATE_BUCKETS.delete(oldestKey);
     }
   }
 
@@ -1334,6 +1477,7 @@ export async function handleRequest(request, env = {}, htmlPage = "") {
       status: 204,
       headers: {
         ...getSecurityHeaders(false),
+        "cache-control": "no-store",
         allow: allowedMethods || "GET, POST, OPTIONS"
       }
     });
@@ -1400,6 +1544,9 @@ export async function handleRequest(request, env = {}, htmlPage = "") {
     const rateHeaders = {
       "x-ratelimit-limit": String(limit.limit)
     };
+    if (limit.remaining !== null && limit.remaining !== undefined) {
+      rateHeaders["x-ratelimit-remaining"] = String(limit.remaining);
+    }
 
     if (!limit.allowed) {
       return jsonResponse(
@@ -1413,6 +1560,19 @@ export async function handleRequest(request, env = {}, htmlPage = "") {
           ...rateHeaders,
           "retry-after": String(limit.periodSeconds)
         }
+      );
+    }
+
+    const rawContentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (rawContentType !== "application/json") {
+      return jsonResponse(
+        {
+          ok: false,
+          code: "UNSUPPORTED_MEDIA_TYPE",
+          error: "Content-Type must be application/json."
+        },
+        415,
+        rateHeaders
       );
     }
 
@@ -1441,6 +1601,17 @@ export async function handleRequest(request, env = {}, htmlPage = "") {
             error: "Request body exceeds the 16 KB safety limit."
           },
           413,
+          rateHeaders
+        );
+      }
+      if (err?.code === "INVALID_UTF8") {
+        return jsonResponse(
+          {
+            ok: false,
+            code: "INVALID_UTF8",
+            error: "Request body must be valid UTF-8."
+          },
+          400,
           rateHeaders
         );
       }
